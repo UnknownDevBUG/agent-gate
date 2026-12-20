@@ -1,6 +1,12 @@
 <div align="center">
   <img src="./assets/banner.jpg" alt="agent-gate" width="100%" />
   <br /><br />
+  <a href="https://github.com/UnknownDevBUG/agent-gate/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/UnknownDevBUG/agent-gate/ci.yml?branch=main&style=for-the-badge&color=58d5c9&labelColor=0d1117&label=CI" alt="CI" />
+  </a>
+  <a href="https://github.com/UnknownDevBUG/agent-gate/releases">
+    <img src="https://img.shields.io/github/v/release/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117" alt="Release" />
+  </a>
   <a href="https://github.com/UnknownDevBUG/agent-gate/blob/main/LICENSE">
     <img src="https://img.shields.io/github/license/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117" alt="License" />
   </a>

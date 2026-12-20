@@ -20,11 +20,13 @@ use crate::{audit, protocol, traffic};
 
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 
-struct UpstreamResponse {
+struct RelayedResponse {
     status: u16,
-    status_text: String,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body_bytes: usize,
+    model: Option<String>,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_tokens: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -209,14 +211,9 @@ pub fn handle_connection(
     } else {
         req.send_bytes(&req_body)
     };
-    let UpstreamResponse {
-        status,
-        status_text,
-        headers: resp_headers,
-        body: resp_body,
-    } = match resp {
-        Ok(r) => read_ureq_response(r)?,
-        Err(ureq::Error::Status(_, r)) => read_ureq_response(r)?,
+    let relayed = match resp {
+        Ok(r) => relay_ureq_response(r, &mut client)?,
+        Err(ureq::Error::Status(_, r)) => relay_ureq_response(r, &mut client)?,
         Err(err) => {
             let msg = format!("upstream request failed: {err}");
             return write_simple(&mut client, 502, "Bad Gateway", &msg);
@@ -224,29 +221,11 @@ pub fn handle_connection(
     };
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
-    // Relay response back to client verbatim (using explicit Content-Length for HTTP/1.1 safety).
-    write!(client, "HTTP/1.1 {status} {status_text}\r\n")?;
-    for (k, v) in &resp_headers {
-        let lower = k.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "transfer-encoding" | "content-length" | "connection"
-        ) {
-            continue;
-        }
-        write!(client, "{k}: {v}\r\n")?;
-    }
-    write!(
-        client,
-        "Content-Length: {}\r\nConnection: close\r\n\r\n",
-        resp_body.len()
-    )?;
-    client.write_all(&resp_body)?;
-    client.flush()?;
-
-    // Extract token counts + model from JSON or SSE body; NEVER store headers or prompt/reply text.
-    let (resp_model, input_tokens, output_tokens, cache_tokens) = extract_usage(&resp_body);
-    let model = resp_model.or(req_model).unwrap_or_else(|| provider.clone());
+    // Extract token counts + model from JSON or SSE stream; NEVER store headers or prompt/reply text.
+    let model = relayed
+        .model
+        .or(req_model)
+        .unwrap_or_else(|| provider.clone());
     let now = audit::now_unix();
     let is_bg = is_idle_background(audit_path, now, traffic_cfg.idle_mins);
     let endpoint = forwarded_path
@@ -262,12 +241,12 @@ pub fn handle_connection(
         provider,
         model,
         endpoint,
-        status,
-        input_tokens,
-        output_tokens,
-        cache_tokens,
+        status: relayed.status,
+        input_tokens: relayed.input_tokens,
+        output_tokens: relayed.output_tokens,
+        cache_tokens: relayed.cache_tokens,
         latency_ms: elapsed_ms,
-        bytes: (req_body.len() + resp_body.len()) as u64,
+        bytes: (req_body.len() + relayed.body_bytes) as u64,
         background: is_bg,
     };
     if let Err(err) = traffic::append(traffic_cfg, &record) {
@@ -276,25 +255,150 @@ pub fn handle_connection(
     Ok(())
 }
 
-fn read_ureq_response(resp: ureq::Response) -> Result<UpstreamResponse> {
+fn relay_ureq_response(resp: ureq::Response, client: &mut TcpStream) -> Result<RelayedResponse> {
     let status = resp.status();
     let status_text = resp.status_text().to_string();
     let mut headers = Vec::new();
+    let mut is_sse = false;
     for name in resp.headers_names() {
         for val in resp.all(&name) {
+            if name.eq_ignore_ascii_case("content-type")
+                && val.to_ascii_lowercase().contains("text/event-stream")
+            {
+                is_sse = true;
+            }
             headers.push((name.clone(), val.to_string()));
         }
     }
+
+    write!(client, "HTTP/1.1 {status} {status_text}\r\n")?;
+    for (k, v) in &headers {
+        let lower = k.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "transfer-encoding" | "content-length" | "connection"
+        ) {
+            continue;
+        }
+        write!(client, "{k}: {v}\r\n")?;
+    }
+
+    if is_sse {
+        // Stream SSE chunks immediately so clients see tokens in real time without buffering.
+        write!(
+            client,
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        )?;
+        client.flush()?;
+
+        let mut reader = resp.into_reader();
+        let mut buf = [0u8; 8192];
+        let mut total_bytes = 0usize;
+        let mut acc = SseUsageAccumulator::default();
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(n);
+            acc.push(&buf[..n]);
+            write!(client, "{n:x}\r\n")?;
+            client.write_all(&buf[..n])?;
+            client.write_all(b"\r\n")?;
+            client.flush()?;
+        }
+        client.write_all(b"0\r\n\r\n")?;
+        client.flush()?;
+        let (model, input_tokens, output_tokens, cache_tokens) = acc.finish();
+        return Ok(RelayedResponse {
+            status,
+            body_bytes: total_bytes,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_tokens,
+        });
+    }
+
     let mut body = Vec::new();
     resp.into_reader()
         .take((MAX_REQUEST_BYTES + 1) as u64)
         .read_to_end(&mut body)?;
-    Ok(UpstreamResponse {
+    write!(
+        client,
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    client.write_all(&body)?;
+    client.flush()?;
+    let (model, input_tokens, output_tokens, cache_tokens) = extract_usage(&body);
+    Ok(RelayedResponse {
         status,
-        status_text,
-        headers,
-        body,
+        body_bytes: body.len(),
+        model,
+        input_tokens,
+        output_tokens,
+        cache_tokens,
     })
+}
+
+#[derive(Default)]
+struct SseUsageAccumulator {
+    pending: Vec<u8>,
+    model: Option<String>,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_tokens: u64,
+}
+
+impl SseUsageAccumulator {
+    fn push(&mut self, chunk: &[u8]) {
+        self.pending.extend_from_slice(chunk);
+        while let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
+            let line = String::from_utf8_lossy(&self.pending[..pos]).into_owned();
+            self.pending.drain(..=pos);
+            self.process_line(&line);
+        }
+        // Cap unbounded non-newline binary lines just in case.
+        if self.pending.len() > 256 * 1024 {
+            self.pending.clear();
+        }
+    }
+
+    fn process_line(&mut self, line: &str) {
+        let Some(json_str) = line
+            .trim_end_matches('\r')
+            .strip_prefix("data:")
+            .map(str::trim)
+        else {
+            return;
+        };
+        if json_str.is_empty() || json_str == "[DONE]" {
+            return;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(json_str) {
+            let (m, i, o, c) = extract_usage_from_value(&v);
+            if self.model.is_none() {
+                self.model = m;
+            }
+            self.input_tokens = self.input_tokens.max(i);
+            self.output_tokens = self.output_tokens.max(o);
+            self.cache_tokens = self.cache_tokens.max(c);
+        }
+    }
+
+    fn finish(mut self) -> (Option<String>, u64, u64, u64) {
+        if !self.pending.is_empty() {
+            let line = String::from_utf8_lossy(&self.pending).into_owned();
+            self.process_line(&line);
+        }
+        (
+            self.model,
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_tokens,
+        )
+    }
 }
 
 fn read_chunked<R: BufRead>(reader: &mut R) -> Result<Vec<u8>> {
@@ -786,5 +890,155 @@ mod tests {
         };
         assert!(check_token_budget(&unlimited, now).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sse_usage_accumulator_handles_split_chunks_incrementally() {
+        let mut acc = SseUsageAccumulator::default();
+        acc.push(b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-4-6\",");
+        acc.push(b"\"usage\":{\"input_tokens\":412,\"cache_read_input_tokens\":900}}}\n\n");
+        acc.push(b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":77}}\n");
+        acc.push(b"data: [DONE]\n");
+        let (model, inp, out, cache) = acc.finish();
+        assert_eq!(model.as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(inp, 412);
+        assert_eq!(out, 77);
+        assert_eq!(cache, 900);
+    }
+
+    #[test]
+    fn proxy_streams_sse_chunks_in_real_time_and_logs_usage() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-proxy-sse-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let traffic_path = dir.join("traffic.jsonl");
+        let audit_path = dir.join("audit.jsonl");
+
+        let upstream = match TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to bind test upstream: {e}"),
+        };
+        let upstream_addr = upstream.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+
+        let upstream_thread = thread::spawn(move || {
+            let (mut s, _) = upstream.accept().unwrap();
+            let mut reader = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            let mut content_len = 0usize;
+            while reader.read_line(&mut line).unwrap() > 0 {
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                line.clear();
+            }
+            if content_len > 0 {
+                let mut sink = vec![0u8; content_len];
+                let _ = reader.read_exact(&mut sink);
+            }
+            let c1 = "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":120}}}\n\n";
+            let c2 = "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":45}}\n\ndata: [DONE]\n\n";
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{c1}\r\n",
+                c1.len()
+            )
+            .unwrap();
+            s.flush().unwrap();
+            // Wait until client confirms chunk 1 arrived BEFORE sending chunk 2.
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+            write!(s, "{:x}\r\n{c2}\r\n0\r\n\r\n", c2.len()).unwrap();
+            s.flush().unwrap();
+        });
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let cfg = TrafficConfig {
+            path: traffic_path.clone(),
+            max_days: 14,
+            max_mb: 20,
+            idle_mins: 5,
+            hourly_token_limit: 0,
+            daily_token_limit: 0,
+        };
+        let opts = ProxyOptions {
+            host: "127.0.0.1".to_string(),
+            port: proxy_addr.port(),
+            upstream: Some(format!("http://{upstream_addr}")),
+            agent: Some("claude".to_string()),
+        };
+        let proxy_thread = thread::spawn(move || {
+            let (stream, _) = proxy_listener.accept().unwrap();
+            handle_connection(stream, &cfg, &audit_path, &opts).unwrap();
+        });
+
+        let mut client = match TcpStream::connect(proxy_addr) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = tx.send(());
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to connect to test proxy: {e}"),
+        };
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let req_body = r#"{"model":"claude-sonnet-4-6","stream":true}"#;
+        write!(
+            client,
+            "POST /v1/messages HTTP/1.1\r\nHost: {proxy_addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{req_body}",
+            req_body.len()
+        )
+        .unwrap();
+        client.flush().unwrap();
+
+        let mut reader = BufReader::new(client);
+        let mut saw_chunked = false;
+        let mut saw_first_event = false;
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 {
+            if line
+                .to_ascii_lowercase()
+                .contains("transfer-encoding: chunked")
+            {
+                saw_chunked = true;
+            }
+            if line.contains("message_start") {
+                saw_first_event = true;
+                // Unblock upstream chunk 2 ONLY after proving chunk 1 streamed immediately!
+                let _ = tx.send(());
+                break;
+            }
+            line.clear();
+        }
+        assert!(saw_chunked, "SSE must use chunked transfer encoding");
+        assert!(
+            saw_first_event,
+            "chunk 1 must reach client before upstream finishes"
+        );
+        let mut rest = String::new();
+        reader.read_to_string(&mut rest).unwrap();
+        assert!(rest.contains("message_delta"));
+
+        proxy_thread.join().unwrap();
+        upstream_thread.join().unwrap();
+
+        let raw_log = std::fs::read_to_string(&traffic_path).unwrap();
+        assert!(raw_log.contains("\"input_tokens\":120"));
+        assert!(raw_log.contains("\"output_tokens\":45"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

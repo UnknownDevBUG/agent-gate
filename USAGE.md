@@ -252,9 +252,10 @@ Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
   and `agent-gate doctor` report migration hints and unknown top-level key typos.
 - **OS Policy Lock:** `agent-gate lock` (`--all` to include hook configs) locks `agent-gate.yaml`
   at the OS level (`chflags uchg` on macOS / `chmod 0444` on Linux); unlock with `agent-gate unlock`.
-- **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] -- <agent>` runs any agent inside macOS
-  `sandbox-exec` or Linux `bwrap`, denying reads to `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
-  `~/.config/gh`, `~/.netrc` and bounding writes to `$PWD` + temp/cache.
+- **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] [--allow-write <DIR>] -- <agent>` runs any
+  agent inside macOS `sandbox-exec` or Linux `bwrap`, denying reads to `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.kube`, `~/.config/gh`, `~/.netrc`, bounding writes to `$PWD` + temp/cache + agent session dirs
+  (while keeping `agent-gate.yaml` and hook configs read-only).
 - **Per-Repo Policy Inheritance:** add `extends: ~/.config/agent-gate.yaml` to `./agent-gate.yaml`
   so repo-specific rules evaluate first while inheriting global defaults.
 - **Workspace Jail & Loop Circuit Breaker:** set `workspace_only: true` to block `Write`/`Edit`

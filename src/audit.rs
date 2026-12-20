@@ -103,6 +103,8 @@ pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create audit directory {}", parent.display()))?;
     }
+    // Serialize read-last-hash + append so parallel hook invocations keep the hash chain intact.
+    let _lock = FileLockGuard::acquire(&path);
     let prev_hash = last_entry_hash(&path).unwrap_or_else(|| GENESIS_HASH.to_string());
     let mut obj = match serde_json::to_value(record)? {
         Value::Object(m) => m,
@@ -120,8 +122,73 @@ pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
     let line = serde_json::to_string(&Value::Object(obj))?;
     writeln!(file, "{line}")
         .with_context(|| format!("cannot write audit log {}", path.display()))?;
+    file.flush()
+        .with_context(|| format!("cannot flush audit log {}", path.display()))?;
     prune_jsonl(&path, config.max_days, config.max_mb)?;
     Ok(())
+}
+
+struct FileLockGuard {
+    lock_path: PathBuf,
+    acquired: bool,
+}
+
+impl FileLockGuard {
+    fn acquire(target: &Path) -> Self {
+        let mut lock_os = target.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => {
+                    return Self {
+                        lock_path,
+                        acquired: true,
+                    };
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&lock_path) {
+                        if let Ok(modified) = meta.modified() {
+                            if modified
+                                .elapsed()
+                                .map(|d| d.as_secs() >= 10)
+                                .unwrap_or(false)
+                            {
+                                let _ = fs::remove_file(&lock_path);
+                                continue;
+                            }
+                        }
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Self {
+                            lock_path,
+                            acquired: false,
+                        };
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => {
+                    return Self {
+                        lock_path,
+                        acquired: false,
+                    };
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FileLockGuard {
+    fn drop(&mut self) {
+        if self.acquired {
+            let _ = fs::remove_file(&self.lock_path);
+        }
+    }
 }
 
 fn last_entry_hash(path: &Path) -> Option<String> {
@@ -606,6 +673,52 @@ mod tests {
             .iter()
             .any(|e| e.contains("tampered payload")));
 
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn parallel_audit_appends_preserve_hash_chain() {
+        let path = std::env::temp_dir().join(format!(
+            "agent-gate-chain-par-{}-{}.jsonl",
+            now_unix(),
+            std::process::id()
+        ));
+        let cfg = AuditConfig {
+            path: path.clone(),
+            max_days: 30,
+            max_mb: 20,
+        };
+        let handles: Vec<_> = (0..6)
+            .map(|tid| {
+                let c = cfg.clone();
+                std::thread::spawn(move || {
+                    for i in 0..5 {
+                        append(
+                            &c,
+                            &Record {
+                                ts: now_unix(),
+                                action: "allow".to_string(),
+                                mode: "enforce".to_string(),
+                                source: Some("hook".to_string()),
+                                agent: Some("claude".to_string()),
+                                tool: Some("Bash".to_string()),
+                                latency_ms: Some(1),
+                                rule: None,
+                                reason: None,
+                                command: Some(format!("echo t{tid}-{i}")),
+                            },
+                        )
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let rep = verify_chain(&path).unwrap();
+        assert!(rep.is_ok(), "errors: {:?}", rep.errors);
+        assert_eq!(rep.verified_lines, 30);
         let _ = fs::remove_file(&path);
     }
 }

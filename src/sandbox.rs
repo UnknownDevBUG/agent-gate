@@ -23,10 +23,33 @@ use crate::shell;
 const DENIED_HOME_REL_PATHS: [&str; 6] =
     [".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".netrc"];
 
+/// Agent runtime session directories allowed for write inside the sandbox so interactive
+/// agents (`claude`, `codex`, `gemini`) can persist transcripts/state without opening hooks.
+const AGENT_STATE_REL_DIRS: [&str; 8] = [
+    ".claude/projects",
+    ".claude/todos",
+    ".claude/debug",
+    ".claude/statsig",
+    ".claude/shell-snapshots",
+    ".codex/sessions",
+    ".codex/log",
+    ".gemini/tmp",
+];
+
+/// Sensitive agent hook configuration files that MUST stay write-denied even if a parent dir
+/// is explicitly allowed via `--allow-write`.
+const PROTECTED_HOOK_REL_FILES: [&str; 4] = [
+    ".claude/settings.json",
+    ".cursor/hooks.json",
+    ".gemini/settings.json",
+    ".codeium/windsurf/hooks.json",
+];
+
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
     pub no_net: bool,
     pub dry_run: bool,
+    pub allow_write: Vec<PathBuf>,
 }
 
 pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Result<ExitCode> {
@@ -43,7 +66,8 @@ pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Res
 
     #[cfg(target_os = "macos")]
     {
-        let profile = build_macos_seatbelt_profile(&cwd, &home, &policy_abs, opts.no_net);
+        let profile =
+            build_macos_seatbelt_profile(&cwd, &home, &policy_abs, opts.no_net, &opts.allow_write);
         if opts.dry_run {
             println!("{profile}");
             return Ok(ExitCode::SUCCESS);
@@ -53,7 +77,14 @@ pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Res
 
     #[cfg(target_os = "linux")]
     {
-        let args = build_linux_bwrap_args(&cwd, &home, &policy_abs, opts.no_net, command);
+        let args = build_linux_bwrap_args(
+            &cwd,
+            &home,
+            &policy_abs,
+            opts.no_net,
+            &opts.allow_write,
+            command,
+        );
         if opts.dry_run {
             println!("bwrap {}", args.join(" "));
             return Ok(ExitCode::SUCCESS);
@@ -76,6 +107,7 @@ pub fn build_macos_seatbelt_profile(
     home: &Path,
     policy_path: &Path,
     no_net: bool,
+    extra_allow_write: &[PathBuf],
 ) -> String {
     let cwd_real = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let home_real = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
@@ -102,7 +134,7 @@ pub fn build_macos_seatbelt_profile(
         ";; Restrict filesystem writes to workspace, temp, and agent runtime state.".to_string(),
     );
     lines.push("(deny file-write*)".to_string());
-    for allow_dir in [
+    let mut allow_dirs = vec![
         cwd_real.clone(),
         PathBuf::from("/tmp"),
         PathBuf::from("/private/tmp"),
@@ -110,7 +142,16 @@ pub fn build_macos_seatbelt_profile(
         PathBuf::from("/dev"),
         home_real.join(".local/share/agent-gate"),
         home_real.join(".cache"),
-    ] {
+    ];
+    for rel in AGENT_STATE_REL_DIRS {
+        allow_dirs.push(home_real.join(rel));
+    }
+    for extra in extra_allow_write {
+        let resolved = audit::resolve_path(extra);
+        let real = fs::canonicalize(&resolved).unwrap_or(resolved);
+        allow_dirs.push(real);
+    }
+    for allow_dir in allow_dirs {
         lines.push(format!(
             "(allow file-write* (subpath \"{}\"))",
             sbpl_escape(&allow_dir)
@@ -125,12 +166,21 @@ pub fn build_macos_seatbelt_profile(
         ));
     }
 
-    // Explicitly deny writing the active policy file even if it sits inside `$PWD`.
-    lines.push(";; Prevent modifying active policy file inside sandbox.".to_string());
+    // Explicitly deny writing the active policy file and agent hook configs (last rule wins).
+    lines.push(
+        ";; Prevent modifying active policy or agent hook configs inside sandbox.".to_string(),
+    );
     lines.push(format!(
         "(deny file-write* (literal \"{}\"))",
         sbpl_escape(&policy_real)
     ));
+    for rel in PROTECTED_HOOK_REL_FILES {
+        let p = home_real.join(rel);
+        lines.push(format!(
+            "(deny file-write* (literal \"{}\"))",
+            sbpl_escape(&p)
+        ));
+    }
 
     if no_net {
         lines.push(";; Offline mode: block outbound network connections.".to_string());
@@ -155,6 +205,7 @@ pub fn build_linux_bwrap_args(
     home: &Path,
     policy_path: &Path,
     no_net: bool,
+    extra_allow_write: &[PathBuf],
     command: &[String],
 ) -> Vec<String> {
     let mut args = vec![
@@ -177,6 +228,20 @@ pub fn build_linux_bwrap_args(
         let s = audit_dir.to_string_lossy().into_owned();
         args.extend(["--bind".to_string(), s.clone(), s]);
     }
+    for rel in AGENT_STATE_REL_DIRS {
+        let dir = home.join(rel);
+        if dir.exists() {
+            let s = dir.to_string_lossy().into_owned();
+            args.extend(["--bind".to_string(), s.clone(), s]);
+        }
+    }
+    for extra in extra_allow_write {
+        let resolved = audit::resolve_path(extra);
+        if resolved.exists() {
+            let s = resolved.to_string_lossy().into_owned();
+            args.extend(["--bind".to_string(), s.clone(), s]);
+        }
+    }
     for rel in DENIED_HOME_REL_PATHS {
         let p = home.join(rel);
         if p.is_dir() {
@@ -192,6 +257,13 @@ pub fn build_linux_bwrap_args(
     if policy_path.exists() {
         let p = policy_path.to_string_lossy().into_owned();
         args.extend(["--ro-bind".to_string(), p.clone(), p]);
+    }
+    for rel in PROTECTED_HOOK_REL_FILES {
+        let p = home.join(rel);
+        if p.exists() {
+            let s = p.to_string_lossy().into_owned();
+            args.extend(["--ro-bind".to_string(), s.clone(), s]);
+        }
     }
     if no_net {
         args.push("--unshare-net".to_string());
@@ -241,16 +313,24 @@ mod tests {
 
     #[test]
     fn seatbelt_profile_denies_secrets_and_policy_writes() {
+        let extra = vec![PathBuf::from("/tmp/extra-dir")];
         let profile = build_macos_seatbelt_profile(
             Path::new("/tmp/work"),
             Path::new("/Users/dev"),
             Path::new("/tmp/work/agent-gate.yaml"),
             true,
+            &extra,
         );
         // Compare path-separator-agnostically so the unit test also passes on Windows CI.
         let normalized = profile.replace("\\\\", "/");
         assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.ssh\"))"));
         assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.aws\"))"));
+        assert!(
+            normalized.contains("(allow file-write* (subpath \"/Users/dev/.claude/projects\"))")
+        );
+        assert!(normalized
+            .contains("(deny file-write* (literal \"/Users/dev/.claude/settings.json\"))"));
+        assert!(normalized.contains("/tmp/extra-dir"));
         assert!(profile.contains("(deny file-write*)"));
         assert!(profile.contains("agent-gate.yaml"));
         assert!(profile.contains("(deny network-outbound)"));
@@ -273,6 +353,7 @@ mod tests {
             &dir,
             &pol,
             true,
+            &[],
             &[
                 "python3".to_string(),
                 "-c".to_string(),

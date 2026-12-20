@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-20
+
+### Fixed
+
+- **Loop Circuit Breaker False Positives (`src/policy.rs`, `src/main.rs`):**
+  - Exempt iterative file/search tools (`Read`, `Edit`, `Write`, `MultiEdit`, `Glob`, `Grep`, etc.) and `post-hook` entries so multi-step edits on the same file never trip `circuit-breaker`.
+  - Give benign read-only inspection/test commands (`git status`, `git diff`, `git log`, `cargo test`, `cargo check`, `pytest`, `npm test`, `go test`, `ls`, `pwd`) 3x headroom (`max_repeats * 3`) while keeping strict `max_repeats` enforcement on mutating/shell loops.
+- **Real-Time SSE Streaming in Local Reverse Proxy (`src/proxy.rs`):**
+  - Stream `text/event-stream` upstream responses chunk-by-chunk with `Transfer-Encoding: chunked` and immediate `flush()` instead of buffering to EOF, while incrementally accumulating token usage with constant memory overhead.
+- **OS Sandbox Agent Session Writes & `--allow-write` (`src/sandbox.rs`, `src/main.rs`):**
+  - Allow interactive agent runtime session directories (`~/.claude/projects`, `~/.claude/todos`, `~/.codex/sessions`, `~/.gemini/tmp`, etc.) and repeatable `--allow-write <DIR>` paths inside macOS Seatbelt and Linux `bwrap`, while keeping active `agent-gate.yaml` and agent hook configs (`~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`, `~/.codeium/windsurf/hooks.json`) strictly write-denied.
+- **Parallel Audit Hash-Chain Race (`src/audit.rs`):**
+  - Serialize read-last-hash + append with a cross-platform atomic lockfile (with stale-lock recovery) so concurrent hook invocations preserve an intact SHA-256 hash chain under `agent-gate audit-verify`.
+- **Quoted Binary Path Detection in `doctor` (`src/connectors.rs`):**
+  - Parse POSIX-quoted first shell tokens in `hook_binary_exists` so installations whose path contains spaces pass `agent-gate doctor`.
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

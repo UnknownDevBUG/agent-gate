@@ -238,16 +238,30 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Stop runaway agent loops when the same command repeats `>= max_repeats` times in `window_secs`.
+/// Stop runaway agent loops when the same shell command repeats excessively in `window_secs`.
+///
+/// Iterative file/search tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, etc.) are exempt so
+/// normal multi-step edits on the same file never false-positive. Read-only inspection/test
+/// commands (`git status`, `cargo test`, etc.) get 3x headroom (`max_repeats * 3`).
 pub fn check_circuit_breaker(
     command: &str,
+    tool_name: Option<&str>,
     audit_path: &Path,
     cfg: &CircuitBreakerConfig,
 ) -> Option<Evaluation> {
     if cfg.max_repeats == 0 || cfg.window_secs == 0 || command.trim().is_empty() {
         return None;
     }
-    let lines = audit::tail(audit_path, 48).ok()?;
+    if is_iterative_file_tool(tool_name) {
+        return None;
+    }
+    let threshold = if is_benign_inspection_cmd(command) {
+        cfg.max_repeats.saturating_mul(3) as usize
+    } else {
+        cfg.max_repeats as usize
+    };
+    let tail_limit = threshold.saturating_mul(4).max(48);
+    let lines = audit::tail(audit_path, tail_limit).ok()?;
     let now = audit::now_unix();
     let cutoff = now.saturating_sub(cfg.window_secs);
     let target = audit::redact(command);
@@ -255,9 +269,11 @@ pub fn check_circuit_breaker(
         .iter()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|v| v.get("ts").and_then(Value::as_u64).unwrap_or(0) >= cutoff)
+        .filter(|v| v.get("source").and_then(Value::as_str) != Some("post-hook"))
+        .filter(|v| !is_iterative_file_tool(v.get("tool").and_then(Value::as_str)))
         .filter(|v| v.get("command").and_then(Value::as_str) == Some(target.as_str()))
         .count();
-    if repeats >= cfg.max_repeats as usize {
+    if repeats >= threshold {
         return Some(Evaluation {
             action: Action::Block,
             rule: Some("circuit-breaker".to_string()),
@@ -268,6 +284,57 @@ pub fn check_circuit_breaker(
         });
     }
     None
+}
+
+fn is_iterative_file_tool(tool_name: Option<&str>) -> bool {
+    let Some(t) = tool_name else {
+        return false;
+    };
+    matches!(
+        t.trim().to_ascii_lowercase().as_str(),
+        "read"
+            | "edit"
+            | "write"
+            | "multiedit"
+            | "notebookedit"
+            | "glob"
+            | "grep"
+            | "ls"
+            | "view_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "find_by_name"
+            | "grep_search"
+    )
+}
+
+fn is_benign_inspection_cmd(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.contains(['|', ';', '&', '>', '<', '`']) || trimmed.contains("$(") {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "git status",
+        "git diff",
+        "git log",
+        "git branch",
+        "cargo test",
+        "cargo check",
+        "cargo clippy",
+        "pytest",
+        "npm test",
+        "pnpm test",
+        "go test",
+        "pwd",
+        "ls",
+    ];
+    PREFIXES.iter().any(|p| {
+        trimmed == *p
+            || trimmed
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    })
 }
 
 /// Non-fatal policy hygiene warnings for `agent-gate check`.
@@ -433,5 +500,88 @@ mod tests {
                 .as_deref(),
             Some("self-protect")
         );
+    }
+
+    #[test]
+    fn circuit_breaker_exempts_file_edits_and_gives_headroom_to_inspection_cmds() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-cb-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audit_path = dir.join("audit.jsonl");
+        let audit_cfg = crate::config::AuditConfig {
+            path: audit_path.clone(),
+            max_days: 30,
+            max_mb: 20,
+        };
+        let cb = CircuitBreakerConfig {
+            max_repeats: 3,
+            window_secs: 60,
+        };
+
+        // 5 iterative Edit calls on the same file must NOT trip circuit-breaker.
+        for _ in 0..5 {
+            audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: audit::now_unix(),
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    source: Some("hook".to_string()),
+                    agent: Some("claude".to_string()),
+                    tool: Some("Edit".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some("src/main.rs".to_string()),
+                },
+            )
+            .unwrap();
+        }
+        assert!(check_circuit_breaker("src/main.rs", Some("Edit"), &audit_path, &cb).is_none());
+
+        // 5 `git status` runs (< 3 * 3 = 9) must NOT trip, while 9th DOES trip.
+        for _ in 0..5 {
+            audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: audit::now_unix(),
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    source: Some("hook".to_string()),
+                    agent: Some("claude".to_string()),
+                    tool: Some("Bash".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some("git status".to_string()),
+                },
+            )
+            .unwrap();
+        }
+        assert!(check_circuit_breaker("git status", Some("Bash"), &audit_path, &cb).is_none());
+        for _ in 0..4 {
+            audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: audit::now_unix(),
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    source: Some("hook".to_string()),
+                    agent: Some("claude".to_string()),
+                    tool: Some("Bash".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some("git status".to_string()),
+                },
+            )
+            .unwrap();
+        }
+        assert!(check_circuit_breaker("git status", Some("Bash"), &audit_path, &cb).is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

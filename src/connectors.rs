@@ -209,17 +209,58 @@ fn hook_binary_exists(spec: &ConnectorSpec, root: &Value) -> bool {
             if !cmd.contains("agent-gate") {
                 continue;
             }
-            let first = cmd.split_whitespace().next().unwrap_or("");
-            let trimmed = first.trim_matches('"').trim_matches('\'');
-            if trimmed == "agent-gate" {
+            let first = first_shell_token(cmd);
+            if first == "agent-gate" {
                 return true;
             }
-            if Path::new(trimmed).exists() {
+            if !first.is_empty() && Path::new(&first).exists() {
                 return true;
             }
         }
     }
     false
+}
+
+/// Parse the first POSIX-shell-quoted or unquoted token from a hook command string so
+/// binary paths containing spaces (e.g. `'/Users/My Name/.local/bin/agent-gate' hook`)
+/// are resolved accurately.
+fn first_shell_token(cmd: &str) -> String {
+    let mut out = String::new();
+    let mut chars = cmd.trim_start().chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            } else {
+                out.push(c);
+            }
+        } else if in_double {
+            if c == '"' {
+                in_double = false;
+            } else if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else {
+                out.push(c);
+            }
+        } else {
+            match c {
+                '\'' => in_single = true,
+                '"' => in_double = true,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(next);
+                    }
+                }
+                ch if ch.is_whitespace() => break,
+                ch => out.push(ch),
+            }
+        }
+    }
+    out
 }
 
 fn extract_hook_command(item: &Value) -> Option<&str> {
@@ -837,5 +878,22 @@ mod tests {
         assert!(out.contains("# comment"));
         assert!(out.contains("mode: enforce"));
         assert!(!out.contains("mode: observe"));
+    }
+
+    #[test]
+    fn first_shell_token_handles_quoted_paths_with_spaces() {
+        assert_eq!(
+            first_shell_token("'/Users/My Name/.local/bin/agent-gate' --policy p.yaml hook"),
+            "/Users/My Name/.local/bin/agent-gate"
+        );
+        assert_eq!(
+            first_shell_token("\"/Users/My Name/bin/agent-gate\" hook"),
+            "/Users/My Name/bin/agent-gate"
+        );
+        assert_eq!(
+            first_shell_token("'/Users/O'\\''Brien/agent-gate' hook"),
+            "/Users/O'Brien/agent-gate"
+        );
+        assert_eq!(first_shell_token("agent-gate hook"), "agent-gate");
     }
 }

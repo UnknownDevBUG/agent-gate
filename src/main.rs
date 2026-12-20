@@ -245,6 +245,9 @@ enum Command {
         /// Cut outbound network access (allows localhost only on macOS, unshared net on Linux)
         #[arg(long)]
         no_net: bool,
+        /// Additional writable directory inside the sandbox (repeatable; policy/hooks stay read-only)
+        #[arg(long = "allow-write", value_name = "DIR")]
+        allow_write: Vec<PathBuf>,
         /// Print the generated sandbox profile/command without executing
         #[arg(long)]
         dry_run: bool,
@@ -395,11 +398,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Sandbox {
             no_net,
+            allow_write,
             dry_run,
             command,
         } => sandbox::run(
             &policy_path,
-            &sandbox::SandboxOptions { no_net, dry_run },
+            &sandbox::SandboxOptions {
+                no_net,
+                dry_run,
+                allow_write,
+            },
             &command,
         ),
         Command::Tui { tab } => run_tui(&policy_path, &tab),
@@ -458,7 +466,8 @@ fn evaluate_targets(
         }
     }
     if let Some(first) = targets.first() {
-        if let Some(ev) = policy::check_circuit_breaker(first, &audit_path, &config.circuit_breaker)
+        if let Some(ev) =
+            policy::check_circuit_breaker(first, tool_name, &audit_path, &config.circuit_breaker)
         {
             return ev;
         }

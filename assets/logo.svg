@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#0d1117" stroke="#30363d" stroke-width="4"/>
+  <!-- Geometric gate arch + lock bar (subtly forms an 'A' and a security gate) -->
+  <path d="M36 94V50C36 34.536 48.536 22 64 22C79.464 22 92 34.536 92 50V94" stroke="#f0f6fc" stroke-width="11" stroke-linecap="round"/>
+  <line x1="48" y1="66" x2="80" y2="66" stroke="#f0f6fc" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="64" cy="44" r="6.5" fill="#f0f6fc"/>
+</svg>

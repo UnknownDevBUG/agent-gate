@@ -1,11 +1,15 @@
 <div align="center">
-  <img src="./assets/banner.jpg" alt="agent-gate" width="100%" />
-  <br /><br />
-  <a href="https://github.com/UnknownDevBUG/agent-gate/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/UnknownDevBUG/agent-gate/ci.yml?branch=main&style=for-the-badge&color=58d5c9&labelColor=0d1117&label=CI" alt="CI" /></a>
-  <a href="https://github.com/UnknownDevBUG/agent-gate/releases/latest"><img src="https://img.shields.io/github/v/release/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117&label=Release" alt="Release" /></a>
-  <a href="https://github.com/UnknownDevBUG/agent-gate/blob/main/LICENSE"><img src="https://img.shields.io/github/license/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117&label=License" alt="License" /></a>
-  <a href="https://github.com/UnknownDevBUG/agent-gate/stargazers"><img src="https://img.shields.io/github/stars/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117&label=Stars" alt="Stars" /></a>
-  <a href="https://github.com/UnknownDevBUG/agent-gate/commits/main"><img src="https://img.shields.io/github/last-commit/UnknownDevBUG/agent-gate?style=for-the-badge&color=58d5c9&labelColor=0d1117&label=Last%20Commit" alt="Last Commit" /></a>
+  <img src="./assets/logo.svg" alt="agent-gate" width="84" />
+  <h1>agent-gate</h1>
+  <p>Zero-daemon security gate and background token monitor for AI coding agents.</p>
+  <p>
+    <a href="https://github.com/UnknownDevBUG/agent-gate/stargazers"><img src="https://img.shields.io/github/stars/UnknownDevBUG/agent-gate?style=flat&logo=github&label=" alt="Stars" /></a>
+    <a href="https://github.com/UnknownDevBUG/agent-gate/releases"><img src="https://img.shields.io/github/downloads/UnknownDevBUG/agent-gate/total?style=flat&label=downloads&color=4c1" alt="Downloads" /></a>
+    <a href="https://github.com/UnknownDevBUG/agent-gate/releases/latest"><img src="https://img.shields.io/github/v/release/UnknownDevBUG/agent-gate?style=flat&label=release" alt="Release" /></a>
+    <a href="https://github.com/UnknownDevBUG/agent-gate/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/UnknownDevBUG/agent-gate/ci.yml?branch=main&style=flat&label=CI" alt="CI" /></a>
+    <a href="https://github.com/UnknownDevBUG/agent-gate/blob/main/LICENSE"><img src="https://img.shields.io/github/license/UnknownDevBUG/agent-gate?style=flat&label=license" alt="License" /></a>
+    <img src="https://img.shields.io/badge/macOS_%7C_Linux_%7C_Windows-4f8ff7?style=flat" alt="macOS | Linux | Windows" />
+  </p>
 </div>
 
 ## What it does
@@ -15,6 +19,28 @@ hook payload the agent sends on stdin, matches the command against rules in a YA
 and answers `allow`, `ask` or `block`.
 
 It runs once per tool call and exits. No daemon, no port, no database.
+
+## Supported Agents
+
+Works with **any CLI agent or local model** — via native hooks, universal MCP wrapping, the optional local proxy, or `ag <cmd>`.
+
+<p>
+  <img src="https://img.shields.io/badge/Claude_Code-161b22?style=flat&logo=claude&logoColor=d97757" alt="Claude Code" />
+  <img src="https://img.shields.io/badge/Cursor-161b22?style=flat&logo=cursor&logoColor=white" alt="Cursor" />
+  <img src="https://img.shields.io/badge/Gemini_CLI-161b22?style=flat&logo=googlegemini&logoColor=60a5fa" alt="Gemini CLI" />
+  <img src="https://img.shields.io/badge/Windsurf-161b22?style=flat&logo=windsurf&logoColor=58d5c9" alt="Windsurf" />
+  <img src="https://img.shields.io/badge/Codex-161b22?style=flat&logo=openai&logoColor=white" alt="Codex" />
+  <img src="https://img.shields.io/badge/GitHub_Copilot-161b22?style=flat&logo=githubcopilot&logoColor=white" alt="GitHub Copilot" />
+  <img src="https://img.shields.io/badge/DeepSeek-161b22?style=flat&logo=deepseek&logoColor=60a5fa" alt="DeepSeek" />
+  <img src="https://img.shields.io/badge/Ollama-161b22?style=flat&logo=ollama&logoColor=white" alt="Ollama" />
+  <img src="https://img.shields.io/badge/LM_Studio-161b22?style=flat&logo=lmstudio&logoColor=a78bfa" alt="LM Studio" />
+  <img src="https://img.shields.io/badge/Qwen-161b22?style=flat&logo=alibabacloud&logoColor=f97316" alt="Qwen" />
+  <img src="https://img.shields.io/badge/Cline-161b22?style=flat&logo=gnubash&logoColor=white" alt="Cline" />
+  <img src="https://img.shields.io/badge/Aider-161b22?style=flat&logo=terminal&logoColor=4ade80" alt="Aider" />
+  <img src="https://img.shields.io/badge/OpenCode-161b22?style=flat&logo=gnubash&logoColor=94a3b8" alt="OpenCode" />
+  <img src="https://img.shields.io/badge/Continue-161b22?style=flat&logo=visualstudiocode&logoColor=38bdf8" alt="Continue" />
+  <img src="https://img.shields.io/badge/%2B_any_CLI_agent-161b22?style=flat" alt="+ any CLI agent" />
+</p>
 
 ## How it works
 
@@ -292,6 +318,14 @@ breaks agent execution.
     <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=UnknownDevBUG/agent-gate&type=Date&theme=light" />
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=UnknownDevBUG/agent-gate&type=Date&theme=light" />
   </picture>
+</a>
+
+## Developing
+
+Want to contribute or run locally? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+<a href="https://github.com/UnknownDevBUG/agent-gate/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=UnknownDevBUG/agent-gate" alt="Contributors" />
 </a>
 
 ## License

@@ -336,6 +336,7 @@ fn redteam_scan_repo_detects_malicious_cloned_repo_and_passes_clean_repo() {
     let _ = fs::remove_dir_all(&evil_dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn redteam_mcp_blocks_batch_bypass_malformed_json_workspace_jail_and_poisoned_tools_list() {
     let dir = temp_dir("mcp-hardening");

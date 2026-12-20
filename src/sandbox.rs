@@ -512,7 +512,7 @@ mod tests {
         fs::write(&pol, "mode: enforce\n").unwrap();
         let env_live = dir.join(".env");
         let env_example = dir.join(".env.example");
-        let nested_dir = dir.join("services/api");
+        let nested_dir = dir.join("services").join("api");
         fs::create_dir_all(&nested_dir).unwrap();
         let nested_env = nested_dir.join(".env.production");
         let nested_key = nested_dir.join("prod.key");

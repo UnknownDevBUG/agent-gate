@@ -234,18 +234,42 @@ and every extracted sub-command:
 
 Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
 
-## 9. Audit log and privacy
+## 9. Audit log, SHA-256 hash chain, and privacy
 
 - Written as JSONL to `audit.path` (default `~/.local/share/agent-gate/audit.jsonl`).
+- Every entry is chained via pure-Rust SHA-256 (`prev_hash` + `hash`). Run `agent-gate audit-verify`
+  to detect edited, inserted, or deleted log lines.
 - Common secrets (API keys, `Authorization` headers, `Bearer` tokens, quoted/unquoted
   `password=`/`token=`/`secret=`, URL `user:pass@`, GitHub/Anthropic/OpenAI/AWS/Slack/Telegram
   tokens) are redacted before writing to disk, stderr, Telegram, or webhooks.
-- Entries older than `audit.max_days` are pruned atomically (temp file + rename) with an
-  O(1) first-line check so normal writes do not read the whole log.
+- Both `audit` and `traffic` logs are pruned atomically by age (`max_days`) and size cap
+  (`max_mb`, keeping newest entries).
 
-## 10. Known limits
+## 10. Hardening, OS Sandbox, Token Monitor, and Health Audit (`v0.6`–`v0.8`)
 
-- `agent-gate` is defense-in-depth, not a kernel sandbox. Pair it with OS permissions or
-  container isolation when running untrusted code.
-- AST expansion does not evaluate runtime `$VAR` values, `python -c`, or PowerShell.
-- An agent that invokes `/bin/sh` directly bypasses `wrap`.
+- **OS Policy Lock:** `agent-gate lock` (`--all` to include hook configs) locks `agent-gate.yaml`
+  at the OS level (`chflags uchg` on macOS / `chmod 0444` on Linux); unlock with `agent-gate unlock`.
+- **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] -- <agent>` runs any agent inside macOS
+  `sandbox-exec` or Linux `bwrap`, denying reads to `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
+  `~/.config/gh`, `~/.netrc` and bounding writes to `$PWD` + temp/cache.
+- **Per-Repo Policy Inheritance:** add `extends: ~/.config/agent-gate.yaml` to `./agent-gate.yaml`
+  so repo-specific rules evaluate first while inheriting global defaults.
+- **Workspace Jail & Loop Circuit Breaker:** set `workspace_only: true` to block `Write`/`Edit`
+  outside `$PWD`, and tune `circuit_breaker: { max_repeats: 5, window_secs: 60 }` to stop loops.
+- **PostToolUse Guard:** `agent-gate setup` attaches `PostToolUse` (Claude) and `AfterTool` (Gemini)
+  to block indirect prompt injection and invisible Unicode smuggling in tool outputs.
+- **Background Traffic & Token Monitor:** run `agent-gate tui` (`[1] Guard`, `[2] Tokens & Traffic`,
+  `[3] Settings`, `[?] About`). Local session logs load with `0 MB` idle footprint; optionally start
+  `agent-gate proxy --port 4318` (loopback `127.0.0.1` only, zero root-CA, never logs auth headers
+  or prompt bodies) and enforce `traffic.hourly_token_limit` / `daily_token_limit` (HTTP `429`).
+- **Health Audit & Reports:** run `agent-gate doctor --bom` to verify 8 security checks + Agent Bill
+  of Materials, and `agent-gate report --format text|json|csv --window 24h` to export summaries.
+
+## 11. Known limits
+
+- `hook` and `wrap` are a policy layer; pair them with `agent-gate sandbox` (or a container)
+  when running untrusted code that might invoke `python -c` or `/bin/sh` directly.
+- AST expansion normalizes absolute binary paths (`/bin/rm` -> `rm`) but does not evaluate
+  runtime `$VAR` values or PowerShell.
+- Desktop apps with hardcoded API URLs and certificate pinning bypass `agent-gate proxy`
+  (token visibility relies on local session logs if the app writes them).

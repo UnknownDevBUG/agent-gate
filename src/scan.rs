@@ -100,31 +100,31 @@ fn patterns() -> &'static [Pattern] {
                 "reference to a sensitive path",
             ),
             (
-                r"sk-ant-[A-Za-z0-9_-]{16,}",
+                r"\bsk-ant-[A-Za-z0-9_-]{16,}",
                 Severity::High,
                 "secret-anthropic",
                 "possible Anthropic API key",
             ),
             (
-                r"sk-[A-Za-z0-9_-]{16,}",
+                r"\bsk-[A-Za-z0-9_-]{16,}",
                 Severity::High,
                 "secret-openai",
                 "possible OpenAI-style API key",
             ),
             (
-                r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
+                r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
                 Severity::High,
                 "secret-github",
                 "possible GitHub token",
             ),
             (
-                r"AKIA[0-9A-Z]{16}",
+                r"\bAKIA[0-9A-Z]{16}\b",
                 Severity::High,
                 "secret-aws",
                 "possible AWS access key",
             ),
             (
-                r"xox[baprs]-[A-Za-z0-9-]{10,}",
+                r"\bxox[baprs]-[A-Za-z0-9-]{10,}",
                 Severity::High,
                 "secret-slack",
                 "possible Slack token",
@@ -211,8 +211,17 @@ pub fn scan_installed(home: &Path, cwd: Option<&Path>) -> Result<(Vec<PathBuf>, 
     }
 
     let mut findings = Vec::new();
+    let mut seen_files = std::collections::HashSet::new();
     for target in &targets {
-        findings.extend(scan_path(target)?);
+        let mut files = Vec::new();
+        collect_files(target, &mut files)?;
+        files.sort();
+        for file in files {
+            let canon = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+            if seen_files.insert(canon) {
+                scan_file(&file, &mut findings);
+            }
+        }
     }
     Ok((targets, findings))
 }
@@ -349,5 +358,17 @@ mod tests {
         let hidden = format!("normal text {}\u{202E}hidden", '\u{E0041}');
         let findings = scan_text(Path::new("mcp:tool"), &hidden);
         assert!(findings.iter().any(|f| f.rule == "unicode-smuggling"));
+    }
+
+    #[test]
+    fn scan_ignores_normal_hyphenated_words_ending_in_sk() {
+        let findings = scan_text(
+            Path::new("docs.csv"),
+            "task-management-pipeline-v2, disk-cache-controller-1234, mask-opacity-transition",
+        );
+        assert!(
+            findings.is_empty(),
+            "unexpected false positive: {findings:?}"
+        );
     }
 }

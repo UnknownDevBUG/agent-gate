@@ -247,6 +247,9 @@ Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
 
 ## 10. Hardening, OS Sandbox, Token Monitor, and Health Audit (`v0.6`–`v0.8`)
 
+- **Policy Schema v1 (`version: 1`):** v1.x guarantees backward compatibility for all `version: 1`
+  and legacy v0.x policies (omitted `version`). Unknown future versions fail closed; `agent-gate check`
+  and `agent-gate doctor` report migration hints and unknown top-level key typos.
 - **OS Policy Lock:** `agent-gate lock` (`--all` to include hook configs) locks `agent-gate.yaml`
   at the OS level (`chflags uchg` on macOS / `chmod 0444` on Linux); unlock with `agent-gate unlock`.
 - **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] -- <agent>` runs any agent inside macOS

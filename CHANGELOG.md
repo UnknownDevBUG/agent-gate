@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-20
+
+### Added
+
+- **Policy Schema v1 Freeze & Migration Linter (`src/config.rs`, `src/main.rs`, `src/doctor.rs`):**
+  - Added `version: 1` schema field (`CURRENT_SCHEMA_VERSION = 1`) emitted by `init`/`setup` packs and `agent-gate.example.yaml`.
+  - Policies without `version` continue working seamlessly in v0.x compatibility mode; unsupported future versions (`version > 1`) fail closed.
+  - `agent-gate check` and `agent-gate doctor` flag legacy policies missing `version: 1` and unknown top-level keys with typo hints (e.g., `self-protect` -> `self_protect`).
+
+### Changed
+
+- **Zero Open Security Advisories & Trimmed Dependency Tree (`Cargo.toml`, `Cargo.lock`):**
+  - Upgraded `ratatui` `0.29` -> `0.30` (with `default-features = false, features = ["crossterm"]`, removing ~80 unused transitive backend crates) and `crossterm` `0.28` -> `0.29`.
+  - Upgraded transitive `lru` `0.12.5` -> `0.18.5`, resolving Dependabot alert #1 (`0` open advisories).
+  - Updated MSRV to Rust `1.88`.
+
+### Fixed
+
+- **Scanner False Positives & Symlink Deduplication (`src/scan.rs`):**
+  - Added leading word boundaries (`\b`) to secret key patterns (`\bsk-`, `\bsk-ant-`, `\bgh...`, `\bAKIA`, `\bxox...`) so ordinary hyphenated words like `task-...` or `disk-...` no longer false-positive as API keys.
+  - Canonicalized and deduplicated scanned paths in `scan-installed` so symlinked skill directories are not reported twice.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

@@ -265,11 +265,11 @@ impl AppState {
         let q = self.query.to_ascii_lowercase();
         self.entries
             .iter()
-            .filter(|e| action_filter.map_or(true, |want| e.action.eq_ignore_ascii_case(want)))
+            .filter(|e| action_filter.is_none_or(|want| e.action.eq_ignore_ascii_case(want)))
             .filter(|e| {
                 agent_filter
                     .as_deref()
-                    .map_or(true, |want| e.agent.eq_ignore_ascii_case(want))
+                    .is_none_or(|want| e.agent.eq_ignore_ascii_case(want))
             })
             .filter(|e| {
                 q.is_empty()
@@ -286,7 +286,7 @@ impl AppState {
         let cutoff = self.token_window.cutoff(audit::now_unix());
         self.traffic
             .iter()
-            .filter(|r| cutoff.map_or(true, |c| r.ts >= c))
+            .filter(|r| cutoff.is_none_or(|c| r.ts >= c))
             .filter(|r| !self.token_bg_only || r.background)
             .cloned()
             .collect()
@@ -304,12 +304,12 @@ impl AppState {
         };
         self.traffic
             .iter()
-            .filter(|r| cutoff.map_or(true, |c| r.ts >= c))
+            .filter(|r| cutoff.is_none_or(|c| r.ts >= c))
             .filter(|r| !self.token_bg_only || r.background)
             .filter(|r| {
                 selected_agent
                     .as_deref()
-                    .map_or(true, |a| r.agent.eq_ignore_ascii_case(a))
+                    .is_none_or(|a| r.agent.eq_ignore_ascii_case(a))
             })
             .collect()
     }

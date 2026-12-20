@@ -88,11 +88,12 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
     let cwd = std::env::current_dir().ok();
     let mut checks = Vec::new();
 
-    // 1. Policy load, extends resolution, regex compile, and rule lint
+    // 1. Policy load, schema v1 lint, extends resolution, regex compile, and rule lint
     let cfg: Option<Config> = match crate::load_config(&resolved) {
         Ok(c) => match CompiledPolicy::compile(&c.rules) {
             Ok(_) => {
-                let lints = policy::lint_rules(&c.rules);
+                let mut lints = crate::config::lint_schema(&resolved).unwrap_or_default();
+                lints.extend(policy::lint_rules(&c.rules));
                 if lints.is_empty() {
                     checks.push(CheckItem {
                         check: "policy".to_string(),

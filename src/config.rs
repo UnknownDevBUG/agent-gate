@@ -8,6 +8,26 @@ use serde::{Deserialize, Serialize};
 use crate::audit;
 
 const MAX_EXTENDS_DEPTH: usize = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+const KNOWN_TOP_KEYS: &[&str] = &[
+    "version",
+    "extends",
+    "mode",
+    "self_protect",
+    "workspace_only",
+    "circuit_breaker",
+    "format",
+    "command_path",
+    "extra_paths",
+    "auto_extract",
+    "connectors",
+    "approval",
+    "alerts",
+    "audit",
+    "traffic",
+    "rules",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -157,6 +177,9 @@ impl Default for CircuitBreakerConfig {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
+    /// Policy schema version (`1` for v1.x; omitted is accepted for v0.x backward compatibility).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
     /// Optional base policy file to inherit from (e.g. `~/.config/agent-gate.yaml`).
     /// Local rules evaluate before inherited rules (first match wins).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -310,6 +333,7 @@ impl Default for WebhookConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: Some(CURRENT_SCHEMA_VERSION),
             extends: None,
             mode: Mode::Enforce,
             self_protect: default_self_protect(),
@@ -355,6 +379,14 @@ fn load_recursive(path: &Path, depth: usize, visited: &mut HashSet<PathBuf>) -> 
         .with_context(|| format!("invalid policy file {}", resolved.display()))?;
     let child: Config = serde_yaml_ng::from_value(raw_val.clone())
         .with_context(|| format!("invalid policy file {}", resolved.display()))?;
+    if let Some(ver) = child.version {
+        if ver != CURRENT_SCHEMA_VERSION {
+            bail!(
+                "unsupported policy schema version {ver} in {} (this binary supports version {CURRENT_SCHEMA_VERSION})",
+                resolved.display()
+            );
+        }
+    }
 
     let Some(parent_ref) = child.extends.as_deref() else {
         return Ok(child);
@@ -405,6 +437,7 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
     }
 
     Config {
+        version: child.version.or(parent.version),
         extends: child.extends,
         mode: if has("mode") { child.mode } else { parent.mode },
         self_protect: if has("self_protect") {
@@ -461,6 +494,40 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
         },
         rules,
     }
+}
+
+/// Inspect raw policy YAML for schema v1 migration hints and unknown top-level keys.
+pub fn lint_schema(path: &Path) -> Result<Vec<String>> {
+    let resolved = audit::resolve_path(path);
+    let text = fs::read_to_string(&resolved)
+        .with_context(|| format!("cannot read policy file {}", resolved.display()))?;
+    let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
+        .with_context(|| format!("invalid policy file {}", resolved.display()))?;
+    let mut warnings = Vec::new();
+    let Some(map) = raw.as_mapping() else {
+        return Ok(warnings);
+    };
+    if !map.contains_key(serde_yaml_ng::Value::String("version".to_string())) {
+        warnings.push(
+            "policy omits `version: 1` (v0.x compatibility mode — add `version: 1` to lock schema v1)"
+                .to_string(),
+        );
+    }
+    for key in map.keys().filter_map(serde_yaml_ng::Value::as_str) {
+        if !KNOWN_TOP_KEYS.contains(&key) {
+            let hint = match key {
+                "self-protect" => " (did you mean `self_protect`?)",
+                "workspace-only" => " (did you mean `workspace_only`?)",
+                "auto-extract" => " (did you mean `auto_extract`?)",
+                "command-path" => " (did you mean `command_path`?)",
+                "extra-paths" => " (did you mean `extra_paths`?)",
+                "circuit-breaker" => " (did you mean `circuit_breaker`?)",
+                _ => "",
+            };
+            warnings.push(format!("unknown top-level key '{key}'{hint}"));
+        }
+    }
+    Ok(warnings)
 }
 
 /// Persist core runtime settings (from TUI Settings tab) while preserving rules and structure.
@@ -636,6 +703,34 @@ mod tests {
 
         let err = load(&a).unwrap_err();
         assert!(err.to_string().contains("circular"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn schema_version_rejects_future_and_lints_migration_and_typos() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-schema-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let future = dir.join("v99.yaml");
+        fs::write(&future, "version: 99\nmode: enforce\n").unwrap();
+        let err = load(&future).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("unsupported policy schema version 99"));
+
+        let legacy = dir.join("legacy.yaml");
+        fs::write(&legacy, "mode: enforce\nself-protect: true\n").unwrap();
+        assert!(load(&legacy).is_ok());
+        let warnings = lint_schema(&legacy).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("version: 1")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("did you mean `self_protect`")));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

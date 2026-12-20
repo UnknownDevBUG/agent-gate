@@ -1,5 +1,6 @@
-# agent-gate policy — copy to agent-gate.yaml (or run `agent-gate init`) and adjust.
-#
+# agent-gate policy (schema v1) — copy to agent-gate.yaml (or run `agent-gate init`) and adjust.
+version: 1
+
 # Optional: inherit rules and defaults from a base policy (local rules evaluate first).
 # extends: ~/.config/agent-gate.yaml
 

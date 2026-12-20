@@ -734,7 +734,8 @@ fn handle_post_tool_hook(
 fn run_check(policy_path: &Path) -> Result<ExitCode> {
     let config = load_config(policy_path)?;
     let _compiled = CompiledPolicy::compile(&config.rules)?;
-    let mut warnings = policy::lint_rules(&config.rules);
+    let mut warnings = config::lint_schema(policy_path)?;
+    warnings.extend(policy::lint_rules(&config.rules));
 
     #[cfg(unix)]
     {

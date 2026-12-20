@@ -406,7 +406,7 @@ fn walk_jsonl(
             walk_jsonl(&path, depth + 1, cutoff, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
             let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if cutoff.map_or(true, |c| mtime >= c) {
+            if cutoff.is_none_or(|c| mtime >= c) {
                 out.push((mtime, path));
             }
         }

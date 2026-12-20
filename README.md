@@ -119,7 +119,7 @@ agent-gate sandbox -- <any-ai-agent>            # Kernel blocks ~/.ssh, ~/.aws, 
 agent-gate sandbox --no-net -- <any-ai-agent>   # offline mode (localhost only)
 ```
 
-Or build from source (Rust 1.75+):
+Or build from source (Rust 1.88+):
 
 ```sh
 cargo install --path . --locked --features ast
@@ -192,6 +192,7 @@ for indirect prompt injection and invisible Unicode smuggling (blocked in `enfor
 `--policy <file>`, else `AGENT_GATE_POLICY`, else `./agent-gate.yaml`, else `~/.config/agent-gate.yaml`.
 
 ```yaml
+version: 1               # Policy Schema v1 (omitted = v0.x compatibility mode)
 extends: ~/.config/agent-gate.yaml  # optional: inherit global policy; local rules evaluate first
 mode: enforce            # or observe: log decisions, never block
 self_protect: true       # block tampering with policy, hook configs, or audit log

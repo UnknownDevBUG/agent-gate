@@ -73,11 +73,11 @@ pub fn build_report(cfg: &Config, window: &str, cutoff: Option<u64>) -> ExportRe
 
     let guard: Vec<&tui::Entry> = all_guard
         .iter()
-        .filter(|e| cutoff.map_or(true, |c| e.ts >= c))
+        .filter(|e| cutoff.is_none_or(|c| e.ts >= c))
         .collect();
     let traff: Vec<&traffic::TrafficRecord> = all_traffic
         .iter()
-        .filter(|r| cutoff.map_or(true, |c| r.ts >= c))
+        .filter(|r| cutoff.is_none_or(|c| r.ts >= c))
         .collect();
 
     let mut map: BTreeMap<String, AgentReportRow> = BTreeMap::new();

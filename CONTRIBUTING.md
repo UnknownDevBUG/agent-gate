@@ -1,0 +1,71 @@
+# Contributing
+
+This project stays a single binary with no daemon and fails closed. A change that adds a
+heavy dependency, adds a network call, or changes default behaviour needs a reason in the
+PR.
+
+## Setup
+
+```sh
+git clone https://github.com/UnknownDevBUG/agent-gate && cd agent-gate
+cargo build
+cargo test
+./scripts/verify.sh --strict
+```
+
+`verify.sh` runs clippy with `-D warnings` and the test suite. A clippy warning fails it.
+
+## Optional feature
+
+```sh
+cargo test --features ast
+```
+
+`ast` builds tree-sitter-bash and needs a C compiler. CI runs it on Linux only. Changes to
+`src/ast.rs` or `src/approval.rs` must be tested with the feature on.
+
+## Pull requests
+
+- One thing per PR. Commit messages in English or Thai, but say why.
+- `./scripts/verify.sh` must pass.
+- New logic with a branch, loop or parser needs a test.
+- No secrets in logs. No `unwrap()` on outside input. Redact a command before it leaves the
+  machine or goes into the audit log.
+- Changing the policy schema or a default means updating `agent-gate.example.yaml`,
+  `README.md` and `CHANGELOG.md` in the same PR.
+- Do not commit `.env`, tokens, real audit logs or build output.
+
+## Layout
+
+| File | Purpose |
+| --- | --- |
+| `src/main.rs` | CLI (clap), `hook`, `check`, `eval`, `init`, `logs`, `show-config` |
+| `src/config.rs` | YAML policy schema and loader |
+| `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env` + custom YAML connectors |
+| `src/mcp_wrap.rs` | universal `mcpServers` auto-discovery and `mcp-wrap` / `--undo` |
+| `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
+| `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, built-in `self_protect`, rule linter |
+| `src/protocol.rs` | universal payload auto-extraction and native Claude/Cursor/Gemini/Generic formatting |
+| `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
+| `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
+| `src/shell.rs` | `wrap` and `shell` shim |
+| `src/ast.rs` | shell AST expansion (`ast` feature) |
+| `src/approval.rs` | Telegram approval, fails closed |
+| `src/audit.rs` | audit JSONL, redaction, pruning |
+| `src/scan.rs` | pre-install scanner for `SKILL.md` and MCP configs |
+| `src/tui.rs` | audit log TUI |
+
+## Branch Protection & Review
+
+- `main` is protected: external contributors cannot push directly to `main` and must open a Pull Request from a fork or feature branch.
+- Every PR requires:
+  - Passing CI checks (`verify`, `secrets` gitleaks scan, and 4-OS `build` matrix).
+  - Review and approval from a code owner (see `.github/CODEOWNERS`, `@UnknownDevBUG`).
+  - Completion of the PR checklist (`.github/pull_request_template.md`).
+- Release tags (`v*`) are immutable via repository ruleset (`protect-release-tags`).
+- PRs are merged via **Squash & Merge** only to keep `main` history linear.
+
+## License & Attribution
+
+A PR is accepted under the **Apache-2.0** license, matching [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Any fork or derivative redistribution must retain `LICENSE` and `NOTICE` per Apache-2.0 Section 4(d).

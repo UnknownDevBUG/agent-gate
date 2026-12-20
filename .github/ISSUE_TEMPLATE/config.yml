@@ -1,0 +1,6 @@
+blank_issues_enabled: false
+# เปิด contact link นี้หลังตั้ง repo บน GitHub แล้ว (แทน OWNER/REPO)
+# contact_links:
+#   - name: Security vulnerability (private)
+#     url: https://github.com/OWNER/REPO/security/advisories/new
+#     about: Report a vulnerability privately — do not open a public issue

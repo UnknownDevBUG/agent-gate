@@ -103,8 +103,15 @@ pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create audit directory {}", parent.display()))?;
     }
-    // Serialize read-last-hash + append so parallel hook invocations keep the hash chain intact.
-    let _lock = FileLockGuard::acquire(&path);
+    // Serialize read-last-hash + append via OS kernel file lock (auto-released even on SIGKILL).
+    let mut lock_os = path.as_os_str().to_os_string();
+    lock_os.push(".lock");
+    let _lock = KernelFileLock::acquire_until(
+        Path::new(&lock_os),
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(5),
+    )
+    .ok();
     let prev_hash = last_entry_hash(&path).unwrap_or_else(|| GENESIS_HASH.to_string());
     let mut obj = match serde_json::to_value(record)? {
         Value::Object(m) => m,
@@ -128,66 +135,44 @@ pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
     Ok(())
 }
 
-struct FileLockGuard {
-    lock_path: PathBuf,
-    acquired: bool,
-}
+/// Cross-platform OS kernel exclusive file lock (`flock` on Unix / `LockFileEx` on Windows).
+/// Automatically released by the OS kernel on drop or abrupt process termination (`SIGKILL`).
+pub(crate) struct KernelFileLock(fs::File);
 
-impl FileLockGuard {
-    fn acquire(target: &Path) -> Self {
-        let mut lock_os = target.as_os_str().to_os_string();
-        lock_os.push(".lock");
-        let lock_path = PathBuf::from(lock_os);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+impl KernelFileLock {
+    pub(crate) fn acquire_until(
+        lock_path: &Path,
+        deadline: std::time::Instant,
+        poll: std::time::Duration,
+    ) -> Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(lock_path)
+            .with_context(|| format!("cannot open lock file {}", lock_path.display()))?;
         loop {
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock_path)
-            {
-                Ok(_) => {
-                    return Self {
-                        lock_path,
-                        acquired: true,
-                    };
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if let Ok(meta) = fs::metadata(&lock_path) {
-                        if let Ok(modified) = meta.modified() {
-                            if modified
-                                .elapsed()
-                                .map(|d| d.as_secs() >= 10)
-                                .unwrap_or(false)
-                            {
-                                let _ = fs::remove_file(&lock_path);
-                                continue;
-                            }
-                        }
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(fs::TryLockError::WouldBlock) => {
                     if std::time::Instant::now() >= deadline {
-                        return Self {
-                            lock_path,
-                            acquired: false,
-                        };
+                        anyhow::bail!("timed out waiting for lock {}", lock_path.display());
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(poll);
                 }
-                Err(_) => {
-                    return Self {
-                        lock_path,
-                        acquired: false,
-                    };
+                Err(fs::TryLockError::Error(err)) => {
+                    return Err(err)
+                        .with_context(|| format!("cannot lock {}", lock_path.display()));
                 }
             }
         }
     }
 }
 
-impl Drop for FileLockGuard {
+impl Drop for KernelFileLock {
     fn drop(&mut self) {
-        if self.acquired {
-            let _ = fs::remove_file(&self.lock_path);
-        }
+        let _ = self.0.unlock();
     }
 }
 

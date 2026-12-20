@@ -13,6 +13,17 @@ use serde_json::{json, Map, Value};
 use crate::config::{Config, CustomConnector, HookStyle};
 use crate::{audit, mcp_wrap, packs};
 
+/// Single source of truth for agent hook config files protected against tampering
+/// by `self_protect` (`policy.rs`) and OS kernel sandbox (`sandbox.rs`).
+pub(crate) const PROTECTED_HOOK_REL_FILES: [&str; 6] = [
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".cursor/hooks.json",
+    ".gemini/settings.json",
+    ".codeium/windsurf/hooks.json",
+    ".windsurf/hooks.json",
+];
+
 pub const DEFAULT_GLOBAL_POLICY: &str = "~/.config/agent-gate.yaml";
 
 #[derive(Debug, Clone)]

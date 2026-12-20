@@ -59,6 +59,12 @@ traffic:
   idle_mins: 5
   hourly_token_limit: 0      # hard 1h token cap for `proxy` (0 = unlimited)
   daily_token_limit: 0       # hard 24h token cap for `proxy` (0 = unlimited)
+  block_secrets: true        # outbound proxy DLP: HTTP 403 if request body leaks live secrets
+
+# Optional OS kernel sandbox customization (`agent-gate sandbox`):
+# sandbox:
+#   deny_read:
+#     - ~/Documents/keys
 
 # Out-of-band approval for `ask` rules (optional).
 # Without this block, `ask` = block (fail closed).

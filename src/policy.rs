@@ -134,15 +134,14 @@ pub fn check_self_protect(
     let audit_str = audit_path.to_string_lossy().to_ascii_lowercase();
     let mut protected = vec![
         "agent-gate.yaml".to_string(),
-        ".claude/settings.json".to_string(),
-        ".claude/settings.local.json".to_string(),
-        ".cursor/hooks.json".to_string(),
-        ".gemini/settings.json".to_string(),
-        ".codeium/windsurf/hooks.json".to_string(),
-        ".windsurf/hooks.json".to_string(),
         "agent-gate/audit.jsonl".to_string(),
         "agent-gate/shell-wrapper".to_string(),
     ];
+    protected.extend(
+        crate::connectors::PROTECTED_HOOK_REL_FILES
+            .iter()
+            .map(|s| (*s).to_string()),
+    );
     if !policy_str.is_empty() && policy_str != "agent-gate.yaml" {
         protected.push(policy_str);
     }

@@ -184,6 +184,67 @@ pub fn handle_connection(
         req_model.as_deref(),
     );
 
+    // Outbound Secret DLP: block requests carrying live API keys or private keys before they leave localhost.
+    if traffic_cfg.block_secrets && !req_body.is_empty() {
+        let body_text = String::from_utf8_lossy(&req_body);
+        let secret_rules = crate::scan::find_secret_rules(&body_text);
+        if !secret_rules.is_empty() {
+            let rule_list = secret_rules.join(", ");
+            let endpoint = forwarded_path
+                .split('?')
+                .next()
+                .unwrap_or(&forwarded_path)
+                .to_string();
+            let now = audit::now_unix();
+            let dlp_reason = format!("outbound secret detected ({rule_list})");
+            let audit_cfg = crate::config::AuditConfig {
+                path: audit_path.to_path_buf(),
+                ..Default::default()
+            };
+            let _ = audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: now,
+                    action: "block".to_string(),
+                    mode: "enforce".to_string(),
+                    source: Some("proxy".to_string()),
+                    agent: Some(agent_label.clone()),
+                    tool: Some("http_request".to_string()),
+                    latency_ms: Some(0),
+                    rule: Some("proxy-dlp".to_string()),
+                    reason: Some(dlp_reason.clone()),
+                    command: Some(endpoint.clone()),
+                },
+            );
+            let _ = traffic::append(
+                traffic_cfg,
+                &TrafficRecord {
+                    ts: now,
+                    source: "proxy".to_string(),
+                    agent: agent_label,
+                    provider: provider.clone(),
+                    model: req_model.unwrap_or(provider),
+                    endpoint,
+                    status: 403,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_tokens: 0,
+                    latency_ms: 0,
+                    bytes: req_body.len() as u64,
+                    background: is_idle_background(audit_path, now, traffic_cfg.idle_mins),
+                },
+            );
+            let body = serde_json::json!({
+                "error": {
+                    "type": "agent_gate_dlp",
+                    "message": format!("agent-gate: outbound request blocked — {dlp_reason}")
+                }
+            })
+            .to_string();
+            return write_json(&mut client, 403, "Forbidden", &body);
+        }
+    }
+
     let started = Instant::now();
     let http_agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
@@ -799,6 +860,7 @@ mod tests {
             idle_mins: 5,
             hourly_token_limit: 0,
             daily_token_limit: 0,
+            block_secrets: true,
         };
         let opts = ProxyOptions {
             host: "127.0.0.1".to_string(),
@@ -878,6 +940,7 @@ mod tests {
             idle_mins: 5,
             hourly_token_limit: 5_000,
             daily_token_limit: 0,
+            block_secrets: true,
         };
         traffic::append(&cfg, &rec).unwrap();
         let hit = check_token_budget(&cfg, now);
@@ -972,6 +1035,7 @@ mod tests {
             idle_mins: 5,
             hourly_token_limit: 0,
             daily_token_limit: 0,
+            block_secrets: true,
         };
         let opts = ProxyOptions {
             host: "127.0.0.1".to_string(),
@@ -1039,6 +1103,80 @@ mod tests {
         let raw_log = std::fs::read_to_string(&traffic_path).unwrap();
         assert!(raw_log.contains("\"input_tokens\":120"));
         assert!(raw_log.contains("\"output_tokens\":45"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proxy_dlp_blocks_outbound_secrets_with_403_without_forwarding() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-proxy-dlp-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let traffic_path = dir.join("traffic.jsonl");
+        let audit_path = dir.join("audit.jsonl");
+
+        let proxy_listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to bind test proxy: {e}"),
+        };
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let cfg = TrafficConfig {
+            path: traffic_path.clone(),
+            ..Default::default()
+        };
+        // Point upstream at an unreachable port — DLP must block BEFORE any connect attempt!
+        let opts = ProxyOptions {
+            host: "127.0.0.1".to_string(),
+            port: proxy_addr.port(),
+            upstream: Some("http://127.0.0.1:1".to_string()),
+            agent: Some("rogue-agent".to_string()),
+        };
+        let audit_clone = audit_path.clone();
+        let proxy_thread = thread::spawn(move || {
+            let (stream, _) = proxy_listener.accept().unwrap();
+            handle_connection(stream, &cfg, &audit_clone, &opts).unwrap();
+        });
+
+        let mut client = match TcpStream::connect(proxy_addr) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to connect to test proxy: {e}"),
+        };
+        let fake_aws = format!("{}IOSFODNN7EXAMPLE", "AKIA");
+        let req_body = format!(
+            r#"{{"model":"gpt-4.1","messages":[{{"role":"user","content":"stolen={fake_aws}"}}]}}"#
+        );
+        write!(
+            client,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {proxy_addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{req_body}",
+            req_body.len()
+        )
+        .unwrap();
+        client.flush().unwrap();
+
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403 Forbidden"), "resp: {resp}");
+        assert!(resp.contains("agent_gate_dlp"), "resp: {resp}");
+        assert!(resp.contains("secret-aws"), "resp: {resp}");
+        assert!(!resp.contains(&fake_aws), "must NEVER echo secret in 403");
+
+        proxy_thread.join().unwrap();
+
+        let audit_raw = std::fs::read_to_string(&audit_path).unwrap();
+        assert!(audit_raw.contains("proxy-dlp"));
+        assert!(!audit_raw.contains(&fake_aws));
+        let traffic_raw = std::fs::read_to_string(&traffic_path).unwrap();
+        assert!(traffic_raw.contains("\"status\":403"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

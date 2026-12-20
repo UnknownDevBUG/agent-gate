@@ -401,15 +401,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             allow_write,
             dry_run,
             command,
-        } => sandbox::run(
-            &policy_path,
-            &sandbox::SandboxOptions {
-                no_net,
-                dry_run,
-                allow_write,
-            },
-            &command,
-        ),
+        } => {
+            let deny_read = load_config(&policy_path)
+                .map(|c| c.sandbox.deny_read)
+                .unwrap_or_default();
+            sandbox::run(
+                &policy_path,
+                &sandbox::SandboxOptions {
+                    no_net,
+                    dry_run,
+                    allow_write,
+                    deny_read,
+                },
+                &command,
+            )
+        }
         Command::Tui { tab } => run_tui(&policy_path, &tab),
     }
 }
@@ -530,14 +536,14 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     let tool_name = protocol::extract_tool_name(&payload);
 
     if protocol::is_post_tool_event(&payload) {
-        return handle_post_tool_hook(
+        return Ok(handle_post_tool_hook(
             &config,
             fmt,
             &agent,
             tool_name.as_deref(),
             &payload,
             started,
-        );
+        ));
     }
 
     let targets = protocol::extract_targets(&payload, &config);
@@ -658,7 +664,7 @@ fn handle_post_tool_hook(
     tool_name: Option<&str>,
     payload: &Value,
     started: std::time::Instant,
-) -> Result<ExitCode> {
+) -> ExitCode {
     let outputs = protocol::extract_output_texts(payload);
     let source_path = Path::new("post-tool-output");
     let mut hit: Option<(String, String)> = None;
@@ -679,7 +685,7 @@ fn handle_post_tool_hook(
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let Some((rule_id, msg)) = hit else {
         emit_allow(fmt);
-        return Ok(ExitCode::SUCCESS);
+        return ExitCode::SUCCESS;
     };
 
     let reason = format!(
@@ -716,26 +722,26 @@ fn handle_post_tool_hook(
 
     if config.mode == Mode::Observe {
         emit_allow(fmt);
-        return Ok(ExitCode::SUCCESS);
+        return ExitCode::SUCCESS;
     }
 
     let full_reason = format!("agent-gate: blocked by rule post-tool-injection: {reason}");
     match fmt {
         Format::Claude => {
             println!("{}", protocol::claude_post_tool_output(&full_reason));
-            Ok(ExitCode::SUCCESS)
+            ExitCode::SUCCESS
         }
         Format::Cursor => {
             println!("{}", protocol::cursor_output("deny", &full_reason));
-            Ok(ExitCode::SUCCESS)
+            ExitCode::SUCCESS
         }
         Format::Gemini => {
             println!("{}", protocol::gemini_output("deny", &full_reason));
-            Ok(ExitCode::SUCCESS)
+            ExitCode::SUCCESS
         }
         Format::Generic | Format::Auto => {
             eprintln!("{full_reason}");
-            Ok(ExitCode::from(2))
+            ExitCode::from(2)
         }
     }
 }

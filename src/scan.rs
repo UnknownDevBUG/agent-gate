@@ -179,6 +179,21 @@ pub fn scan_text(source: &Path, text: &str) -> Vec<Finding> {
     findings
 }
 
+/// Return deduplicated `secret-*` rule IDs detected in text (used by outbound proxy DLP).
+/// Never returns matched secret values so callers cannot accidentally log them.
+pub fn find_secret_rules(text: &str) -> Vec<&'static str> {
+    let mut matched = Vec::new();
+    for pattern in patterns() {
+        if !pattern.rule.starts_with("secret-") {
+            continue;
+        }
+        if pattern.regex.is_match(text) && !matched.contains(&pattern.rule) {
+            matched.push(pattern.rule);
+        }
+    }
+    matched
+}
+
 /// Discover and scan installed agent skill, hook, and MCP config locations on this machine.
 pub fn scan_installed(home: &Path, cwd: Option<&Path>) -> Result<(Vec<PathBuf>, Vec<Finding>)> {
     let mut targets = Vec::new();

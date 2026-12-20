@@ -20,8 +20,16 @@ use crate::audit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::shell;
 
-const DENIED_HOME_REL_PATHS: [&str; 6] =
-    [".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".netrc"];
+const DENIED_HOME_REL_PATHS: [&str; 8] = [
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".config/gh",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+];
 
 /// Agent runtime session directories allowed for write inside the sandbox so interactive
 /// agents (`claude`, `codex`, `gemini`) can persist transcripts/state without opening hooks.
@@ -36,20 +44,12 @@ const AGENT_STATE_REL_DIRS: [&str; 8] = [
     ".gemini/tmp",
 ];
 
-/// Sensitive agent hook configuration files that MUST stay write-denied even if a parent dir
-/// is explicitly allowed via `--allow-write`.
-const PROTECTED_HOOK_REL_FILES: [&str; 4] = [
-    ".claude/settings.json",
-    ".cursor/hooks.json",
-    ".gemini/settings.json",
-    ".codeium/windsurf/hooks.json",
-];
-
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
     pub no_net: bool,
     pub dry_run: bool,
     pub allow_write: Vec<PathBuf>,
+    pub deny_read: Vec<PathBuf>,
 }
 
 pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Result<ExitCode> {
@@ -66,8 +66,14 @@ pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Res
 
     #[cfg(target_os = "macos")]
     {
-        let profile =
-            build_macos_seatbelt_profile(&cwd, &home, &policy_abs, opts.no_net, &opts.allow_write);
+        let profile = build_macos_seatbelt_profile(
+            &cwd,
+            &home,
+            &policy_abs,
+            opts.no_net,
+            &opts.allow_write,
+            &opts.deny_read,
+        );
         if opts.dry_run {
             println!("{profile}");
             return Ok(ExitCode::SUCCESS);
@@ -83,6 +89,7 @@ pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Res
             &policy_abs,
             opts.no_net,
             &opts.allow_write,
+            &opts.deny_read,
             command,
         );
         if opts.dry_run {
@@ -108,6 +115,7 @@ pub fn build_macos_seatbelt_profile(
     policy_path: &Path,
     no_net: bool,
     extra_allow_write: &[PathBuf],
+    extra_deny_read: &[PathBuf],
 ) -> String {
     let cwd_real = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let home_real = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
@@ -129,6 +137,35 @@ pub fn build_macos_seatbelt_profile(
             sbpl_escape(&p)
         ));
     }
+    for extra in extra_deny_read {
+        let resolved = audit::resolve_path(extra);
+        let real = fs::canonicalize(&resolved).unwrap_or(resolved);
+        lines.push(format!(
+            "(deny file-read* (subpath \"{}\"))",
+            sbpl_escape(&real)
+        ));
+        lines.push(format!(
+            "(deny file-read* (literal \"{}\"))",
+            sbpl_escape(&real)
+        ));
+    }
+
+    // Deny kernel-level reads to live `.env` and private key files inside `$PWD`
+    // (scoped strictly to `$PWD` so system CA bundles like `/etc/ssl/cert.pem` keep working).
+    let cwd_re = sbpl_regex_escape(&cwd_real);
+    lines.push(
+        ";; Deny kernel-level reads to workspace secret files (.env, private keys); allow templates."
+            .to_string(),
+    );
+    lines.push(format!(
+        "(deny file-read* (regex #\"^{cwd_re}/(.*/)?\\.env(\\.[^/]+)?$\"))"
+    ));
+    lines.push(format!(
+        "(allow file-read* (regex #\"^{cwd_re}/(.*/)?\\.env\\.(example|sample|template)$\"))"
+    ));
+    lines.push(format!(
+        "(deny file-read* (regex #\"^{cwd_re}/(.*/)?(id_(rsa|ed25519|ecdsa|dsa)|credentials\\.json|\\.npmrc|\\.pypirc|.*\\.(key|p12|pfx))$\"))"
+    ));
 
     lines.push(
         ";; Restrict filesystem writes to workspace, temp, and agent runtime state.".to_string(),
@@ -174,7 +211,7 @@ pub fn build_macos_seatbelt_profile(
         "(deny file-write* (literal \"{}\"))",
         sbpl_escape(&policy_real)
     ));
-    for rel in PROTECTED_HOOK_REL_FILES {
+    for rel in crate::connectors::PROTECTED_HOOK_REL_FILES {
         let p = home_real.join(rel);
         lines.push(format!(
             "(deny file-write* (literal \"{}\"))",
@@ -198,6 +235,26 @@ fn sbpl_escape(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn sbpl_regex_escape(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.trim_end_matches('/').chars() {
+        if matches!(
+            ch,
+            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '|' | '\\'
+        ) {
+            out.push('\\');
+        }
+        if ch == '"' {
+            out.push_str("\\\"");
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Build `bwrap` (Bubblewrap) arguments for Linux OS-level sandboxing.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn build_linux_bwrap_args(
@@ -206,6 +263,7 @@ pub fn build_linux_bwrap_args(
     policy_path: &Path,
     no_net: bool,
     extra_allow_write: &[PathBuf],
+    extra_deny_read: &[PathBuf],
     command: &[String],
 ) -> Vec<String> {
     let mut args = vec![
@@ -243,22 +301,26 @@ pub fn build_linux_bwrap_args(
         }
     }
     for rel in DENIED_HOME_REL_PATHS {
-        let p = home.join(rel);
-        if p.is_dir() {
-            args.extend(["--tmpfs".to_string(), p.to_string_lossy().into_owned()]);
-        } else if p.exists() {
-            args.extend([
-                "--ro-bind".to_string(),
-                "/dev/null".to_string(),
-                p.to_string_lossy().into_owned(),
-            ]);
+        mask_bwrap_path(&mut args, &home.join(rel));
+    }
+    for extra in extra_deny_read {
+        let resolved = audit::resolve_path(extra);
+        mask_bwrap_path(&mut args, &resolved);
+    }
+    // Mask live workspace secret files (`.env`, private keys, credentials) inside `$PWD`.
+    if let Ok(entries) = fs::read_dir(cwd) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && is_workspace_secret_file(&p) {
+                mask_bwrap_path(&mut args, &p);
+            }
         }
     }
     if policy_path.exists() {
         let p = policy_path.to_string_lossy().into_owned();
         args.extend(["--ro-bind".to_string(), p.clone(), p]);
     }
-    for rel in PROTECTED_HOOK_REL_FILES {
+    for rel in crate::connectors::PROTECTED_HOOK_REL_FILES {
         let p = home.join(rel);
         if p.exists() {
             let s = p.to_string_lossy().into_owned();
@@ -271,6 +333,39 @@ pub fn build_linux_bwrap_args(
     args.push("--".to_string());
     args.extend(command.iter().cloned());
     args
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn mask_bwrap_path(args: &mut Vec<String>, p: &Path) {
+    if p.is_dir() {
+        args.extend(["--tmpfs".to_string(), p.to_string_lossy().into_owned()]);
+    } else if p.exists() {
+        args.extend([
+            "--ro-bind".to_string(),
+            "/dev/null".to_string(),
+            p.to_string_lossy().into_owned(),
+        ]);
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_workspace_secret_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    if lower == ".env" || lower.starts_with(".env.") {
+        return !matches!(
+            lower.as_str(),
+            ".env.example" | ".env.sample" | ".env.template"
+        );
+    }
+    matches!(
+        lower.as_str(),
+        "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "credentials.json" | ".npmrc" | ".pypirc"
+    ) || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
 }
 
 #[cfg(target_os = "macos")]
@@ -314,17 +409,22 @@ mod tests {
     #[test]
     fn seatbelt_profile_denies_secrets_and_policy_writes() {
         let extra = vec![PathBuf::from("/tmp/extra-dir")];
+        let extra_deny = vec![PathBuf::from("/Users/dev/Documents/keys")];
         let profile = build_macos_seatbelt_profile(
             Path::new("/tmp/work"),
             Path::new("/Users/dev"),
             Path::new("/tmp/work/agent-gate.yaml"),
             true,
             &extra,
+            &extra_deny,
         );
         // Compare path-separator-agnostically so the unit test also passes on Windows CI.
         let normalized = profile.replace("\\\\", "/");
         assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.ssh\"))"));
         assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.aws\"))"));
+        assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/Documents/keys\"))"));
+        assert!(profile.contains("\\.env(\\.[^/]+)?$"));
+        assert!(profile.contains("\\.env\\.(example|sample|template)$"));
         assert!(
             normalized.contains("(allow file-write* (subpath \"/Users/dev/.claude/projects\"))")
         );
@@ -347,12 +447,17 @@ mod tests {
         fs::create_dir_all(&ssh).unwrap();
         let pol = dir.join("agent-gate.yaml");
         fs::write(&pol, "mode: enforce\n").unwrap();
+        let env_live = dir.join(".env");
+        let env_example = dir.join(".env.example");
+        fs::write(&env_live, "SECRET=1\n").unwrap();
+        fs::write(&env_example, "SECRET=placeholder\n").unwrap();
 
         let args = build_linux_bwrap_args(
             &dir,
             &dir,
             &pol,
             true,
+            &[],
             &[],
             &[
                 "python3".to_string(),
@@ -363,6 +468,8 @@ mod tests {
         assert!(args.contains(&"--unshare-net".to_string()));
         assert!(args.contains(&"--ro-bind".to_string()));
         assert!(args.contains(&ssh.to_string_lossy().into_owned()));
+        assert!(args.contains(&env_live.to_string_lossy().into_owned()));
+        assert!(!args.contains(&env_example.to_string_lossy().into_owned()));
         let _ = fs::remove_dir_all(&dir);
     }
 }

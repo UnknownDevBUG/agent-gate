@@ -26,6 +26,7 @@ const KNOWN_TOP_KEYS: &[&str] = &[
     "alerts",
     "audit",
     "traffic",
+    "sandbox",
     "rules",
 ];
 
@@ -142,6 +143,9 @@ pub struct TrafficConfig {
     pub hourly_token_limit: u64,
     /// Hard 24-hour token ceiling for `agent-gate proxy` (`0` disables limit).
     pub daily_token_limit: u64,
+    /// Block outbound proxy requests whose body contains live API keys or private keys (HTTP 403).
+    #[serde(default = "default_true")]
+    pub block_secrets: bool,
 }
 
 impl Default for TrafficConfig {
@@ -153,7 +157,23 @@ impl Default for TrafficConfig {
             idle_mins: 5,
             hourly_token_limit: 0,
             daily_token_limit: 0,
+            block_secrets: true,
         }
+    }
+}
+
+/// Optional OS kernel sandbox customization (`agent-gate sandbox`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SandboxConfig {
+    /// Additional files or directories denied for read inside the OS sandbox (e.g. `~/Documents/keys`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_read: Vec<PathBuf>,
+}
+
+impl SandboxConfig {
+    fn is_default(&self) -> bool {
+        self.deny_read.is_empty()
     }
 }
 
@@ -216,6 +236,8 @@ pub struct Config {
     pub audit: AuditConfig,
     #[serde(default)]
     pub traffic: TrafficConfig,
+    #[serde(default, skip_serializing_if = "SandboxConfig::is_default")]
+    pub sandbox: SandboxConfig,
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
@@ -348,6 +370,7 @@ impl Default for Config {
             alerts: None,
             audit: AuditConfig::default(),
             traffic: TrafficConfig::default(),
+            sandbox: SandboxConfig::default(),
             rules: Vec::new(),
         }
     }
@@ -491,6 +514,15 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
             child.traffic
         } else {
             parent.traffic
+        },
+        sandbox: {
+            let mut deny_read = parent.sandbox.deny_read;
+            for p in child.sandbox.deny_read {
+                if !deny_read.contains(&p) {
+                    deny_read.push(p);
+                }
+            }
+            SandboxConfig { deny_read }
         },
         rules,
     }

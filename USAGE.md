@@ -254,18 +254,21 @@ Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
   at the OS level (`chflags uchg` on macOS / `chmod 0444` on Linux); unlock with `agent-gate unlock`.
 - **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] [--allow-write <DIR>] -- <agent>` runs any
   agent inside macOS `sandbox-exec` or Linux `bwrap`, denying reads to `~/.ssh`, `~/.aws`, `~/.gnupg`,
-  `~/.kube`, `~/.config/gh`, `~/.netrc`, bounding writes to `$PWD` + temp/cache + agent session dirs
-  (while keeping `agent-gate.yaml` and hook configs read-only).
+  `~/.kube`, `~/.config/gh`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, live workspace `.env`/private keys
+  (while allowing `.env.example`/`.sample`/`.template`), and optional `sandbox.deny_read` paths in
+  YAML, while bounding writes to `$PWD` + temp/cache + agent session dirs (keeping `agent-gate.yaml`
+  and hook configs read-only).
 - **Per-Repo Policy Inheritance:** add `extends: ~/.config/agent-gate.yaml` to `./agent-gate.yaml`
   so repo-specific rules evaluate first while inheriting global defaults.
 - **Workspace Jail & Loop Circuit Breaker:** set `workspace_only: true` to block `Write`/`Edit`
   outside `$PWD`, and tune `circuit_breaker: { max_repeats: 5, window_secs: 60 }` to stop loops.
 - **PostToolUse Guard:** `agent-gate setup` attaches `PostToolUse` (Claude) and `AfterTool` (Gemini)
   to block indirect prompt injection and invisible Unicode smuggling in tool outputs.
-- **Background Traffic & Token Monitor:** run `agent-gate tui` (`[1] Guard`, `[2] Tokens & Traffic`,
+- **Background Traffic, Outbound DLP & Token Monitor:** run `agent-gate tui` (`[1] Guard`, `[2] Tokens & Traffic`,
   `[3] Settings`, `[?] About`). Local session logs load with `0 MB` idle footprint; optionally start
   `agent-gate proxy --port 4318` (loopback `127.0.0.1` only, zero root-CA, never logs auth headers
-  or prompt bodies) and enforce `traffic.hourly_token_limit` / `daily_token_limit` (HTTP `429`).
+  or prompt bodies, blocks outbound secret leaks with HTTP `403` when `traffic.block_secrets: true`,
+  and enforces `traffic.hourly_token_limit` / `daily_token_limit` with HTTP `429`).
 - **Health Audit & Reports:** run `agent-gate doctor --bom` to verify 8 security checks + Agent Bill
   of Materials, and `agent-gate report --format text|json|csv --window 24h` to export summaries.
 

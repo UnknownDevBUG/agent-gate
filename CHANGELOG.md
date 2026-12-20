@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- **Kernel-Level Workspace Secret Read Deny & `sandbox.deny_read` (`src/sandbox.rs`, `src/config.rs`):**
+  - `agent-gate sandbox` now denies kernel-level reads to live workspace `.env`/`.env.*` files (while explicitly allowing `.env.example`, `.env.sample`, `.env.template`), private key files (`id_rsa`, `id_ed25519`, `*.key`, `*.p12`, `*.pfx`), `credentials.json`, `.npmrc`, and `.pypirc` on both macOS Seatbelt and Linux `bwrap` — blocking exfiltration even from hidden `python3`/`cargo test` scripts.
+  - Added optional YAML `sandbox.deny_read` list so users can deny kernel-level reads to custom paths (e.g. `~/Documents/keys`) without hardcoding; inherits and merges across `extends:`.
+- **Outbound Secret DLP in Local Reverse Proxy (`src/proxy.rs`, `src/scan.rs`, `src/config.rs`):**
+  - Enabled by default (`traffic.block_secrets: true`): inspects outbound request bodies for live API keys and private keys (`secret-*` rules) before forwarding to any LLM API.
+  - Matching requests are blocked locally with HTTP `403 Forbidden` (`agent_gate_dlp`) and logged to `audit.jsonl` (`rule: proxy-dlp`) without ever echoing or forwarding the secret.
+
+### Changed
+
+- **OS Kernel File Locking & Deduplication (`src/audit.rs`, `src/approval.rs`, `src/connectors.rs`):**
+  - Replaced polling `.lock` files with Rust 1.89 stdlib OS kernel exclusive locks (`File::try_lock()`, `flock`/`LockFileEx`), shared between `audit::append` and Telegram approval polling so locks release automatically even on `SIGKILL`.
+  - Consolidated `PROTECTED_HOOK_REL_FILES` into a single source of truth in `src/connectors.rs` reused by `self_protect` and `sandbox`.
+  - Updated MSRV to Rust `1.89`.
+
 ## [1.0.1] - 2026-12-20
 
 ### Fixed

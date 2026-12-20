@@ -9,7 +9,7 @@
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -19,7 +19,6 @@ use crate::audit;
 use crate::config::{ApprovalConfig, TelegramConfig};
 
 const API: &str = "https://api.telegram.org/bot";
-const LOCK_STALE: Duration = Duration::from_secs(300);
 const MAX_LONG_POLL_SECS: u64 = 5;
 const HTTP_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
 
@@ -79,7 +78,12 @@ fn ask_telegram(
     let state = audit::resolve_path(Path::new("~/.local/share/agent-gate"));
     fs::create_dir_all(&state)
         .with_context(|| format!("cannot create state dir {}", state.display()))?;
-    let _lock = Lock::acquire(&state, deadline)?;
+    let _lock = audit::KernelFileLock::acquire_until(
+        &state.join("telegram.lock"),
+        deadline,
+        Duration::from_millis(100),
+    )
+    .context("another approval request is still in progress")?;
 
     let offset_path = state.join("telegram-offset");
     let mut offset = read_offset(&offset_path);
@@ -296,53 +300,6 @@ fn scan_updates(
         matched = Some((id.to_string(), choice == "allow"));
     }
     (offset, matched)
-}
-
-/// Exclusive lock file; stale locks (crashed hook) are reclaimed.
-struct Lock {
-    path: PathBuf,
-}
-
-impl Lock {
-    fn acquire(dir: &Path, deadline: Instant) -> Result<Lock> {
-        let path = dir.join("telegram.lock");
-        loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(_) => return Ok(Lock { path }),
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if is_stale(&path) {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
-                    if Instant::now() >= deadline {
-                        bail!("another approval request is still in progress");
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                Err(err) => {
-                    return Err(err).with_context(|| format!("cannot lock {}", path.display()))
-                }
-            }
-        }
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn is_stale(path: &Path) -> bool {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|age| age > LOCK_STALE)
 }
 
 #[cfg(test)]

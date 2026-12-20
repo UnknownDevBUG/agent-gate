@@ -1,7 +1,6 @@
 <div align="center">
-  <img src="./assets/logo.svg" alt="agent-gate" width="84" />
-  <h1>agent-gate</h1>
-  <p>Zero-daemon security gate and background token monitor for AI coding agents.</p>
+  <img src="./assets/banner.jpg" alt="agent-gate" width="100%" />
+  <br /><br />
   <p>
     <a href="https://github.com/UnknownDevBUG/agent-gate/stargazers"><img src="https://img.shields.io/github/stars/UnknownDevBUG/agent-gate?style=flat&logo=github&label=" alt="Stars" /></a>
     <a href="https://github.com/UnknownDevBUG/agent-gate/releases"><img src="https://img.shields.io/github/downloads/UnknownDevBUG/agent-gate/total?style=flat&label=downloads&color=4c1" alt="Downloads" /></a>

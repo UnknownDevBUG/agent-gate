@@ -1,0 +1,58 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editors / IDEs
+.idea/
+.vscode/
+.zed/
+*.swp
+*~
+
+# Environment (keep .env.example)
+.env
+.env.*
+!.env.example
+.direnv/
+
+# AI agent state (local only)
+.agent/
+.agents/
+.claude/
+.cursor/
+.cline/
+.codex/
+.gemini/
+.grok/
+.grokbot/
+.continue/
+.copilot/
+.antigravity/
+
+# Logs
+*.log
+logs/
+
+# Large binaries / VM disks / DB dumps (never commit)
+*.qcow2
+*.img
+*.raw
+*.vmdk
+*.vdi
+*.sql
+*.dump
+*.sqlite
+*.db
+
+# Secrets / private keys (keep .env.example)
+*.pem
+*.key
+*.crt
+
+# Dependencies
+node_modules/
+
+# Rust
+/target/
+**/*.rs.bk

@@ -1,0 +1,74 @@
+# agent-gate policy — copy to agent-gate.yaml (or run `agent-gate init`) and adjust.
+#
+# mode:
+#   observe — log decisions only, never block (rollout)
+#   enforce — block/ask according to rules (default)
+mode: enforce
+
+# Dot path to the primary command inside the hook JSON payload.
+# Claude Code / Codex / Cursor PreToolUse shell events use tool_input.command.
+command_path: tool_input.command
+
+# Optional fallback JSON dot-paths checked when command_path is absent
+# (for gating non-shell tools such as Write, Edit, Read, or WebFetch).
+# extra_paths:
+#   - tool_input.file_path
+#   - tool_input.url
+
+# Hook output format when not in observe mode.
+#   auto    — Claude native output if payload has hook_event_name + tool_name
+#   claude  — always print Claude Code permissionDecision JSON on stdout (exit 0)
+#   generic — exit 2 on ask/block with reason on stderr
+format: auto
+
+audit:
+  path: ~/.local/share/agent-gate/audit.jsonl
+  max_days: 30
+
+# Out-of-band approval for `ask` rules (optional).
+# Without this block, `ask` = block (fail closed).
+# The bot token is read from the environment — never put it in this file.
+# approval:
+#   timeout_secs: 60
+#   telegram:
+#     token_env: TELEGRAM_BOT_TOKEN
+#     chat_id: "123456789"
+#     allowed_user_ids: [123456789]   # optional: restrict who can press Approve/Deny
+
+# Best-effort webhook alerts for decisions (optional).
+# The webhook URL is read from the environment — never put it in this file.
+# alerts:
+#   webhook:
+#     url_env: AGENT_GATE_WEBHOOK_URL
+#     format: generic        # generic | slack | discord
+#     on: [block, ask]       # actions that emit an alert
+#     timeout_secs: 3
+
+# Rules are checked in order; the first match wins.
+# action: allow | ask | block
+# Optional `tool`: restrict a rule to a specific tool name (case-insensitive).
+rules:
+  - name: block-destructive-rm
+    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|\*|~)'
+    action: block
+    reason: destructive recursive delete of a broad path
+
+  - name: block-curl-pipe-shell
+    pattern: '(?i)\b(curl|wget)\b[^\n|]*\|\s*(ba)?sh\b'
+    action: block
+    reason: piping a downloaded script into a shell
+
+  - name: ask-remote-fetch
+    pattern: '(?i)\b(curl|wget)\b'
+    action: ask
+    reason: network fetch from the shell
+
+  - name: block-secret-paths
+    pattern: '(?i)(~/\.ssh|/etc/passwd|\.aws/credentials|id_rsa)'
+    action: block
+    reason: access to sensitive credentials or system files
+
+  - name: ask-git-push
+    pattern: '(?i)\bgit\s+push\b'
+    action: ask
+    reason: pushing commits to a remote

@@ -39,8 +39,12 @@ cargo test --features ast
 
 | File | Purpose |
 | --- | --- |
-| `src/main.rs` | CLI (clap) and subcommand wiring |
-| `src/policy.rs` | rule matching, first match wins |
+| `src/main.rs` | CLI (clap), `hook`, `check`, `eval`, `init`, `logs`, `show-config` |
+| `src/config.rs` | YAML policy schema and loader |
+| `src/policy.rs` | `CompiledPolicy` regex matching, `rule.tool` filter, rule linter |
+| `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
+| `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
+| `src/shell.rs` | `wrap` and `shell` shim |
 | `src/ast.rs` | shell AST expansion (`ast` feature) |
 | `src/approval.rs` | Telegram approval, fails closed |
 | `src/audit.rs` | audit JSONL, redaction, pruning |

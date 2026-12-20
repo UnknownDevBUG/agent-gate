@@ -247,8 +247,10 @@ mod tests {
             Path::new("/tmp/work/agent-gate.yaml"),
             true,
         );
-        assert!(profile.contains("(deny file-read* (subpath \"/Users/dev/.ssh\"))"));
-        assert!(profile.contains("(deny file-read* (subpath \"/Users/dev/.aws\"))"));
+        // Compare path-separator-agnostically so the unit test also passes on Windows CI.
+        let normalized = profile.replace("\\\\", "/");
+        assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.ssh\"))"));
+        assert!(normalized.contains("(deny file-read* (subpath \"/Users/dev/.aws\"))"));
         assert!(profile.contains("(deny file-write*)"));
         assert!(profile.contains("agent-gate.yaml"));
         assert!(profile.contains("(deny network-outbound)"));

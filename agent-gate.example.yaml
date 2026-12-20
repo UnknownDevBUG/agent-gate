@@ -1,0 +1,57 @@
+# agent-gate policy — copy to agent-gate.yaml and adjust.
+#
+# mode:
+#   observe — log decisions only, never block (rollout)
+#   enforce — block/ask according to rules (default)
+mode: enforce
+
+# Dot path to the shell command inside the hook JSON payload.
+# Claude Code / Codex / Cursor PreToolUse shell events use tool_input.command.
+command_path: tool_input.command
+
+# Hook output format when not in observe mode.
+#   auto    — Claude native output if payload has hook_event_name + tool_name
+#   claude  — always print Claude Code permissionDecision JSON on stdout (exit 0)
+#   generic — exit 2 on ask/block with reason on stderr
+format: auto
+
+audit:
+  path: ~/.local/share/agent-gate/audit.jsonl
+  max_days: 30
+
+# Out-of-band approval for `ask` rules (optional).
+# Without this block, `ask` = block (fail closed).
+# The bot token is read from the environment — never put it in this file.
+# approval:
+#   timeout_secs: 60
+#   telegram:
+#     token_env: TELEGRAM_BOT_TOKEN
+#     chat_id: "123456789"
+
+# Rules are checked in order; the first match wins.
+# action: allow | ask | block
+rules:
+  - name: block-destructive-rm
+    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|\*|~)'
+    action: block
+    reason: destructive recursive delete of a broad path
+
+  - name: block-curl-pipe-shell
+    pattern: '(?i)\b(curl|wget)\b[^\n|]*\|\s*(ba)?sh\b'
+    action: block
+    reason: piping a downloaded script into a shell
+
+  - name: ask-remote-fetch
+    pattern: '(?i)\b(curl|wget)\b'
+    action: ask
+    reason: network fetch from the shell
+
+  - name: block-secret-paths
+    pattern: '(?i)(~/.ssh|/etc/passwd|\.aws/credentials|id_rsa)'
+    action: block
+    reason: access to sensitive credentials or system files
+
+  - name: ask-git-push
+    pattern: '(?i)\bgit\s+push\b'
+    action: ask
+    reason: pushing commits to a remote

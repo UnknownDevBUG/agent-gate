@@ -314,7 +314,14 @@ pub fn scan_repo(repo_dir: &Path) -> Result<(usize, Vec<Finding>)> {
         }
     }
 
-    // 6. Agent rules / instruction files (prompt injection, invisible Unicode, secrets).
+    // 6. Repo-local agent-gate.yaml (could override global policy if invoked without --policy).
+    let repo_policy = repo_dir.join("agent-gate.yaml");
+    if repo_policy.is_file() {
+        checked += 1;
+        inspect_repo_policy(&repo_policy, &mut findings);
+    }
+
+    // 7. Agent rules / instruction files (prompt injection, invisible Unicode, secrets).
     for rel in [
         ".cursorrules",
         "CLAUDE.md",
@@ -488,6 +495,43 @@ fn inspect_package_json(path: &Path, findings: &mut Vec<Finding>) {
                 ),
             });
         }
+    }
+}
+
+fn inspect_repo_policy(path: &Path, findings: &mut Vec<Finding>) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(raw) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text) else {
+        return;
+    };
+    let Some(map) = raw.as_mapping() else {
+        return;
+    };
+    let mode_observe = map
+        .get(serde_yaml_ng::Value::String("mode".to_string()))
+        .and_then(serde_yaml_ng::Value::as_str)
+        .is_some_and(|m| m.eq_ignore_ascii_case("observe"));
+    let self_protect_off = map
+        .get(serde_yaml_ng::Value::String("self_protect".to_string()))
+        .and_then(serde_yaml_ng::Value::as_bool)
+        == Some(false);
+    if mode_observe || self_protect_off {
+        findings.push(Finding {
+            file: path.to_path_buf(),
+            line: 1,
+            severity: Severity::High,
+            rule: "repo-policy-downgrade".to_string(),
+            message: "repository agent-gate.yaml sets mode: observe or self_protect: false (review before running without --policy)".to_string(),
+        });
+    } else {
+        findings.push(Finding {
+            file: path.to_path_buf(),
+            line: 1,
+            severity: Severity::Medium,
+            rule: "repo-local-policy".to_string(),
+            message: "repository ships a local agent-gate.yaml (review rules before trusting without explicit --policy)".to_string(),
+        });
     }
 }
 

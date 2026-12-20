@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- **Centralized Security Evaluation Layer (`src/security.rs`):**
+  - Unified Hook, Shell, and MCP adapters through one deterministic fail-closed pipeline (`self_protect` -> `workspace_only` -> `circuit_breaker` -> `CompiledPolicy`) with normalized `SecurityRequest` and `request_id` correlation.
+  - Enforces Workspace Jail (including MCP filesystem tools `write_file`/`edit_file`/`move_file`/`delete_file` and bare relative paths without `./`) and Circuit Breaker consistently across MCP, Hooks, and Shell.
+- **Policy Hygiene & Inheritance Diagnostics (`src/policy.rs`, `src/config.rs`, `src/scan.rs`):**
+  - `agent-gate check` and `doctor` warn on empty patterns, tool-scoped catch-alls, broad `allow` rules shadowing later `block`/`ask` rules, and `extends:` child policies downgrading parent `mode`, `self_protect`, `workspace_only`, or `circuit_breaker`.
+  - `agent-gate scan-repo` flags repository-local `agent-gate.yaml` files (High severity when setting `mode: observe` or `self_protect: false`).
+
+### Fixed
+
+- **Critical macOS `sandbox --no-net` Egress Filter (`src/sandbox.rs`):**
+  - Fixed macOS Seatbelt `--no-net` rule from `(local ip "localhost:*")` to `(remote ip "localhost:*")`, enforcing real kernel `EPERM` on external hosts and DNS while keeping `127.0.0.1` reachable for local LLMs.
+  - Explicitly write-denied `~/.local/share/agent-gate/shell-wrapper` inside macOS Seatbelt and Linux `bwrap`.
+  - Upgraded Linux `bwrap` workspace secret masking to bounded recursive directory traversal (depth 8 / max 256 files, never following directory symlinks) and failed closed when launching `sandbox` with an invalid existing policy file.
+- **MCP Proxy Hardening (`src/mcp.rs`):**
+  - Inspected JSON-RPC 2.0 batch arrays element-by-element in BOTH client requests and server responses so malicious `tools/call`, poisoned `tools/list`, or tool outputs cannot be smuggled in a batch.
+  - Failed closed on malformed JSON, non-object requests, and oversized lines (`4 MiB`), bounded pending ID maps (`1024`), and blocked High-severity prompt injection in `tools/list` responses in `enforce` mode.
+- **Shell Shim & AST Hardening (`src/ast.rs`, `src/shell.rs`, `src/main.rs`):**
+  - Closed `sh -c -- 'cmd'`, `env -S`, `timeout`/`nice`/`stdbuf`/`builtin`/`xargs` launcher prefixes, and quote-concatenation/hex-escape (`r'm'`, `$'r\x6d'`) bypasses.
+  - Inspected `$SHELL <script.sh>` regular files and non-TTY piped stdin (`$SHELL -s`) up to `1 MiB` (fail closed on non-regular files/FIFOs or oversized inputs), scrubbed `BASH_ENV`/`ENV`/`ZDOTDIR`/`CDPATH`/`BASH_FUNC_*` before exec, and capped `hook` stdin to `4 MiB`.
+- **Audit Locking, Chain Anchoring, O(1) Tail & Approval Binding (`src/audit.rs`, `src/traffic.rs`, `src/approval.rs`):**
+  - Propagated OS kernel lock failures in `audit::append` and locked `traffic::append` (never writes an unlocked hash-chained entry).
+  - Enforced `genesis` or signed `audit-rotate` checkpoint anchoring in `verify_chain` to detect head truncation, switched `last_entry_hash` to O(1) tail seek, and bound Telegram approval callbacks to the exact sent `message_id`.
+- **Proxy Outbound DLP Compression Bypass (`src/proxy.rs`):**
+  - Rejected compressed request bodies (`Content-Encoding` != `identity`) with HTTP `415` when `traffic.block_secrets: true`.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added

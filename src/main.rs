@@ -15,6 +15,7 @@ mod proxy;
 mod report;
 mod sandbox;
 mod scan;
+mod security;
 mod shell;
 mod traffic;
 mod tui;
@@ -412,9 +413,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dry_run,
             command,
         } => {
-            let deny_read = load_config(&policy_path)
-                .map(|c| c.sandbox.deny_read)
-                .unwrap_or_default();
+            // Fail closed if an existing policy file is invalid so `sandbox.deny_read` is never silently dropped.
+            let deny_read = if policy_path.exists() {
+                load_config(&policy_path)?.sandbox.deny_read
+            } else {
+                Vec::new()
+            };
             sandbox::run(
                 &policy_path,
                 &sandbox::SandboxOptions {
@@ -434,7 +438,7 @@ pub(crate) fn load_config(path: &Path) -> Result<Config> {
     config::load(path)
 }
 
-/// Evaluate self-protection (if enabled) plus a command and every AST sub-command.
+/// Evaluate a single command through the centralized security evaluation pipeline.
 pub(crate) fn evaluate_command(
     config: &Config,
     compiled: &CompiledPolicy,
@@ -442,57 +446,43 @@ pub(crate) fn evaluate_command(
     command: &str,
     tool_name: Option<&str>,
 ) -> Evaluation {
-    evaluate_targets(
-        config,
-        compiled,
-        policy_path,
-        &[command.to_string()],
-        tool_name,
-    )
+    let mut req = security::SecurityRequest::new("eval", "cli");
+    req.tool = tool_name.map(str::to_string);
+    req.command = Some(command.to_string());
+    req.targets = vec![command.to_string()];
+    security::evaluate(config, compiled, policy_path, &req)
 }
 
-fn evaluate_targets(
+fn evaluate_hook_request(
     config: &Config,
     compiled: &CompiledPolicy,
     policy_path: &Path,
+    agent: &str,
+    session_id: Option<String>,
     targets: &[String],
     tool_name: Option<&str>,
-) -> Evaluation {
-    if targets.is_empty() {
-        return Evaluation::allow();
+) -> (String, Evaluation) {
+    let mut req = security::SecurityRequest::new("hook", agent);
+    if session_id.is_some() {
+        req.session_id = session_id;
     }
-    let mut candidates = Vec::with_capacity(targets.len());
-    for target in targets {
-        candidates.push(target.clone());
-        candidates.extend(ast::expand(target));
+    req.tool = tool_name.map(str::to_string);
+    req.command = targets.first().cloned();
+    req.targets = targets.to_vec();
+    if policy::is_write_tool_name(tool_name) {
+        req.paths = targets.to_vec();
     }
-    let audit_path = audit::resolve_path(&config.audit.path);
-    if config.self_protect {
-        if let Some(ev) =
-            policy::check_self_protect(&candidates, tool_name, policy_path, &audit_path)
-        {
-            return ev;
-        }
-    }
-    if config.workspace_only {
-        if let Ok(cwd) = std::env::current_dir() {
-            if let Some(ev) = policy::check_workspace_jail(&candidates, tool_name, &cwd) {
-                return ev;
-            }
-        }
-    }
-    if let Some(first) = targets.first() {
-        if let Some(ev) =
-            policy::check_circuit_breaker(first, tool_name, &audit_path, &config.circuit_breaker)
-        {
-            return ev;
-        }
-    }
-    compiled.evaluate_any(&candidates, tool_name)
+    let ev = security::evaluate(config, compiled, policy_path, &req);
+    (req.request_id, ev)
 }
 
-/// Resolve an `ask` verdict through the configured approval channel.
-pub(crate) fn approve(config: &Config, command: &str, evaluation: &Evaluation) -> bool {
+/// Resolve an `ask` verdict through the configured approval channel, bound by `request_id`.
+pub(crate) fn approve(
+    config: &Config,
+    command: &str,
+    evaluation: &Evaluation,
+    request_id: Option<&str>,
+) -> bool {
     let Some(approval_config) = config.approval.as_ref() else {
         return false;
     };
@@ -510,6 +500,7 @@ pub(crate) fn approve(config: &Config, command: &str, evaluation: &Evaluation) -
         ts: audit::now_unix(),
         action: "allow".to_string(),
         mode: config.mode.as_str().to_string(),
+        request_id: request_id.map(str::to_string),
         source: Some("approval".to_string()),
         agent: Some("telegram".to_string()),
         tool: None,
@@ -535,10 +526,16 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     let config = load_config(policy_path)?;
     let compiled = CompiledPolicy::compile(&config.rules)?;
 
-    let mut input = String::new();
+    const MAX_HOOK_STDIN_BYTES: usize = 4 * 1024 * 1024;
+    let mut raw = Vec::new();
     std::io::stdin()
-        .read_to_string(&mut input)
+        .take((MAX_HOOK_STDIN_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
         .context("failed to read hook payload from stdin")?;
+    if raw.len() > MAX_HOOK_STDIN_BYTES {
+        bail!("hook payload exceeds {MAX_HOOK_STDIN_BYTES} byte limit (fail closed)");
+    }
+    let input = String::from_utf8(raw).context("hook payload is not valid UTF-8")?;
     let payload: Value = serde_json::from_str(&input).context("hook payload is not valid JSON")?;
 
     let fmt = protocol::resolve_format(config.format, &payload);
@@ -558,10 +555,17 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
 
     let targets = protocol::extract_targets(&payload, &config);
     let primary_cmd = targets.first().map(String::as_str);
-    let evaluation = evaluate_targets(
+    let session_id = payload
+        .get("session_id")
+        .or_else(|| payload.get("sessionId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let (req_id, evaluation) = evaluate_hook_request(
         &config,
         &compiled,
         policy_path,
+        &agent,
+        session_id,
         &targets,
         tool_name.as_deref(),
     );
@@ -571,6 +575,7 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
         ts: audit::now_unix(),
         action: evaluation.action.as_str().to_string(),
         mode: config.mode.as_str().to_string(),
+        request_id: Some(req_id.clone()),
         source: Some("hook".to_string()),
         agent: Some(agent),
         tool: tool_name.clone(),
@@ -624,7 +629,14 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         action if fmt == Format::Gemini => {
-            if action == Action::Ask && approve(&config, primary_cmd.unwrap_or(""), &evaluation) {
+            if action == Action::Ask
+                && approve(
+                    &config,
+                    primary_cmd.unwrap_or(""),
+                    &evaluation,
+                    Some(&req_id),
+                )
+            {
                 println!(r#"{{"decision":"allow"}}"#);
                 return Ok(ExitCode::SUCCESS);
             }
@@ -633,7 +645,12 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Action::Ask => {
-            if approve(&config, primary_cmd.unwrap_or(""), &evaluation) {
+            if approve(
+                &config,
+                primary_cmd.unwrap_or(""),
+                &evaluation,
+                Some(&req_id),
+            ) {
                 return Ok(ExitCode::SUCCESS);
             }
             let safe_cmd = primary_cmd
@@ -711,6 +728,7 @@ fn handle_post_tool_hook(
         ts: audit::now_unix(),
         action: "block".to_string(),
         mode: config.mode.as_str().to_string(),
+        request_id: Some(security::generate_request_id()),
         source: Some("post-hook".to_string()),
         agent: Some(agent.to_string()),
         tool: tool_name.map(str::to_string),

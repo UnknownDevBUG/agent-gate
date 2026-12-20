@@ -203,13 +203,19 @@ pub fn build_macos_seatbelt_profile(
         ));
     }
 
-    // Explicitly deny writing the active policy file and agent hook configs (last rule wins).
+    // Explicitly deny writing the active policy file, shell-wrapper shim, and agent hook configs (last rule wins).
     lines.push(
-        ";; Prevent modifying active policy or agent hook configs inside sandbox.".to_string(),
+        ";; Prevent modifying active policy, shell-wrapper, or agent hook configs inside sandbox."
+            .to_string(),
     );
     lines.push(format!(
         "(deny file-write* (literal \"{}\"))",
         sbpl_escape(&policy_real)
+    ));
+    let shell_wrapper = home_real.join(".local/share/agent-gate/shell-wrapper");
+    lines.push(format!(
+        "(deny file-write* (literal \"{}\"))",
+        sbpl_escape(&shell_wrapper)
     ));
     for rel in crate::connectors::PROTECTED_HOOK_REL_FILES {
         let p = home_real.join(rel);
@@ -220,9 +226,12 @@ pub fn build_macos_seatbelt_profile(
     }
 
     if no_net {
-        lines.push(";; Offline mode: block outbound network connections.".to_string());
+        lines.push(
+            ";; Offline mode: block outbound network connections (allow localhost remote only)."
+                .to_string(),
+        );
         lines.push("(deny network-outbound)".to_string());
-        lines.push("(allow network-outbound (local ip \"localhost:*\"))".to_string());
+        lines.push("(allow network-outbound (remote ip \"localhost:*\"))".to_string());
     }
 
     lines.join("\n") + "\n"
@@ -307,18 +316,21 @@ pub fn build_linux_bwrap_args(
         let resolved = audit::resolve_path(extra);
         mask_bwrap_path(&mut args, &resolved);
     }
-    // Mask live workspace secret files (`.env`, private keys, credentials) inside `$PWD`.
-    if let Ok(entries) = fs::read_dir(cwd) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_file() && is_workspace_secret_file(&p) {
-                mask_bwrap_path(&mut args, &p);
-            }
-        }
+    // Recursively mask live workspace secret files (`.env`, private keys, credentials) inside `$PWD`,
+    // bounded by depth/count and never following directory symlinks.
+    let mut secret_files = Vec::new();
+    collect_workspace_secret_files(cwd, 0, &mut secret_files);
+    for p in secret_files {
+        mask_bwrap_path(&mut args, &p);
     }
     if policy_path.exists() {
         let p = policy_path.to_string_lossy().into_owned();
         args.extend(["--ro-bind".to_string(), p.clone(), p]);
+    }
+    let shell_wrapper = home.join(".local/share/agent-gate/shell-wrapper");
+    if shell_wrapper.exists() {
+        let s = shell_wrapper.to_string_lossy().into_owned();
+        args.extend(["--ro-bind".to_string(), s.clone(), s]);
     }
     for rel in crate::connectors::PROTECTED_HOOK_REL_FILES {
         let p = home.join(rel);
@@ -333,6 +345,53 @@ pub fn build_linux_bwrap_args(
     args.push("--".to_string());
     args.extend(command.iter().cloned());
     args
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn collect_workspace_secret_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    const MAX_DEPTH: usize = 8;
+    const MAX_SECRET_FILES: usize = 256;
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "node_modules",
+        "target",
+        "vendor",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+    ];
+    if depth > MAX_DEPTH || out.len() >= MAX_SECRET_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut sorted: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    sorted.sort();
+    for p in sorted {
+        if out.len() >= MAX_SECRET_FILES {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            // Mask secret-named symlinks without recursing into symlinked directories.
+            if is_workspace_secret_file(&p) {
+                out.push(p);
+            }
+            continue;
+        }
+        if meta.is_dir() {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !SKIP_DIRS.contains(&name) {
+                collect_workspace_secret_files(&p, depth + 1, out);
+            }
+        } else if meta.is_file() && is_workspace_secret_file(&p) {
+            out.push(p);
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -430,10 +489,14 @@ mod tests {
         );
         assert!(normalized
             .contains("(deny file-write* (literal \"/Users/dev/.claude/settings.json\"))"));
+        assert!(normalized.contains(
+            "(deny file-write* (literal \"/Users/dev/.local/share/agent-gate/shell-wrapper\"))"
+        ));
         assert!(normalized.contains("/tmp/extra-dir"));
         assert!(profile.contains("(deny file-write*)"));
         assert!(profile.contains("agent-gate.yaml"));
         assert!(profile.contains("(deny network-outbound)"));
+        assert!(profile.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
     }
 
     #[test]
@@ -449,8 +512,14 @@ mod tests {
         fs::write(&pol, "mode: enforce\n").unwrap();
         let env_live = dir.join(".env");
         let env_example = dir.join(".env.example");
+        let nested_dir = dir.join("services/api");
+        fs::create_dir_all(&nested_dir).unwrap();
+        let nested_env = nested_dir.join(".env.production");
+        let nested_key = nested_dir.join("prod.key");
         fs::write(&env_live, "SECRET=1\n").unwrap();
         fs::write(&env_example, "SECRET=placeholder\n").unwrap();
+        fs::write(&nested_env, "SECRET=nested\n").unwrap();
+        fs::write(&nested_key, "KEYDATA\n").unwrap();
 
         let args = build_linux_bwrap_args(
             &dir,
@@ -469,6 +538,8 @@ mod tests {
         assert!(args.contains(&"--ro-bind".to_string()));
         assert!(args.contains(&ssh.to_string_lossy().into_owned()));
         assert!(args.contains(&env_live.to_string_lossy().into_owned()));
+        assert!(args.contains(&nested_env.to_string_lossy().into_owned()));
+        assert!(args.contains(&nested_key.to_string_lossy().into_owned()));
         assert!(!args.contains(&env_example.to_string_lossy().into_owned()));
         let _ = fs::remove_dir_all(&dir);
     }

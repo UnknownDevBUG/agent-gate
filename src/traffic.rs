@@ -81,13 +81,21 @@ impl AgentTokenSummary {
     }
 }
 
-/// Append one metadata-only traffic record and enforce both `max_days` and `max_mb`.
+/// Append one metadata-only traffic record under an OS kernel lock and enforce retention limits.
 pub fn append(cfg: &TrafficConfig, record: &TrafficRecord) -> Result<()> {
     let path = audit::resolve_path(&cfg.path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create traffic log dir {}", parent.display()))?;
     }
+    let mut lock_os = path.as_os_str().to_os_string();
+    lock_os.push(".lock");
+    let _lock = audit::KernelFileLock::acquire_until(
+        Path::new(&lock_os),
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(5),
+    )
+    .with_context(|| format!("failed to acquire traffic lock for {}", path.display()))?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -96,6 +104,8 @@ pub fn append(cfg: &TrafficConfig, record: &TrafficRecord) -> Result<()> {
     let line = serde_json::to_string(record)?;
     writeln!(file, "{line}")
         .with_context(|| format!("cannot write traffic log {}", path.display()))?;
+    file.flush()
+        .with_context(|| format!("cannot flush traffic log {}", path.display()))?;
     audit::prune_jsonl(&path, cfg.max_days, cfg.max_mb)?;
     Ok(())
 }

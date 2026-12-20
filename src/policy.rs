@@ -123,12 +123,7 @@ pub fn check_self_protect(
         .expect("valid self-protect mutate regex")
     });
 
-    let is_write_tool = tool_name.is_some_and(|t| {
-        matches!(
-            t.to_ascii_lowercase().as_str(),
-            "write" | "edit" | "multiedit" | "notebookedit" | "write_file" | "edit_file"
-        )
-    });
+    let is_write_tool = is_write_tool_name(tool_name);
 
     let policy_str = policy_path.to_string_lossy().to_ascii_lowercase();
     let audit_str = audit_path.to_string_lossy().to_ascii_lowercase();
@@ -172,36 +167,75 @@ pub fn check_self_protect(
     None
 }
 
+/// Recognize IDE and MCP filesystem-mutating tool names uniformly across self-protect and workspace jail.
+pub fn is_write_tool_name(tool_name: Option<&str>) -> bool {
+    tool_name.is_some_and(|t| {
+        let lower = t.trim().to_ascii_lowercase();
+        let base = lower.rsplit("__").next().unwrap_or(&lower);
+        matches!(
+            base,
+            "write"
+                | "edit"
+                | "multiedit"
+                | "notebookedit"
+                | "write_file"
+                | "edit_file"
+                | "write_to_file"
+                | "replace_file_content"
+                | "multi_replace_file_content"
+                | "create_file"
+                | "append_file"
+                | "delete_file"
+                | "remove_file"
+                | "move_file"
+                | "rename_file"
+                | "patch_file"
+                | "save_file"
+        )
+    })
+}
+
 /// When `workspace_only: true`, block write/edit tools targeting files outside `cwd`.
 pub fn check_workspace_jail(
     candidates: &[String],
+    explicit_paths: &[String],
     tool_name: Option<&str>,
     cwd: &Path,
 ) -> Option<Evaluation> {
-    let is_write_tool = tool_name.is_some_and(|t| {
-        matches!(
-            t.to_ascii_lowercase().as_str(),
-            "write" | "edit" | "multiedit" | "notebookedit" | "write_file" | "edit_file"
-        )
-    });
-    if !is_write_tool {
+    if !is_write_tool_name(tool_name) {
         return None;
     }
     let root = normalize_lexical(&std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
+
+    // Check explicit path arguments first (unconditionally treated as filesystem targets),
+    // followed by path-like candidate strings (including bare relative paths like `link_dir/file`).
+    let mut to_check: Vec<&str> = Vec::with_capacity(explicit_paths.len() + candidates.len());
+    for p in explicit_paths {
+        let trimmed = p.trim();
+        if !trimmed.is_empty() && !trimmed.contains('\n') {
+            to_check.push(trimmed);
+        }
+    }
     for candidate in candidates {
         let trimmed = candidate.trim();
         if trimmed.is_empty() || trimmed.contains('\n') {
             continue;
         }
-        // Treat path-like values (and existing symlinks/files in cwd) as file targets.
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            continue;
+        }
         let looks_like_path = trimmed.starts_with('/')
             || trimmed.starts_with("~/")
             || trimmed.starts_with("./")
             || trimmed.starts_with("../")
+            || (!trimmed.contains(' ') && (trimmed.contains('/') || trimmed.contains('\\')))
             || root.join(trimmed).symlink_metadata().is_ok();
-        if !looks_like_path {
-            continue;
+        if looks_like_path && !to_check.contains(&trimmed) {
+            to_check.push(trimmed);
         }
+    }
+
+    for trimmed in to_check {
         let expanded = audit::resolve_path(Path::new(trimmed));
         let abs = if expanded.is_absolute() {
             expanded
@@ -375,12 +409,15 @@ fn is_benign_inspection_cmd(command: &str) -> bool {
     })
 }
 
-/// Non-fatal policy hygiene warnings for `agent-gate check`.
+/// Non-fatal policy hygiene warnings for `agent-gate check` and `agent-gate doctor`.
 pub fn lint_rules(rules: &[Rule]) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut seen_names = HashSet::new();
     let mut seen_patterns: HashSet<(&str, Option<&str>)> = HashSet::new();
     let mut global_catch_all: Option<&str> = None;
+    let mut tool_catch_alls: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut prior_allows: Vec<(String, Option<String>, Regex)> = Vec::new();
 
     for rule in rules {
         if rule.name.trim().is_empty() {
@@ -389,16 +426,37 @@ pub fn lint_rules(rules: &[Rule]) -> Vec<String> {
             warnings.push(format!("duplicate rule name '{}'", rule.name));
         }
 
+        if rule.pattern.trim().is_empty() {
+            warnings.push(format!(
+                "rule '{}' has an empty pattern (matches every command)",
+                rule.name
+            ));
+        }
+
         let tool_key = rule
             .tool
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty());
+        let tool_lower = tool_key.map(str::to_ascii_lowercase);
+
         if let Some(prev) = global_catch_all {
             warnings.push(format!(
                 "rule '{}' is shadowed by earlier catch-all rule '{prev}'",
                 rule.name
             ));
+        } else if let Some(ref tl) = tool_lower {
+            if let Some(prev) = tool_catch_alls.get(tl) {
+                warnings.push(format!(
+                    "rule '{}' (tool '{tl}') is shadowed by earlier tool catch-all rule '{prev}'",
+                    rule.name
+                ));
+            } else if !seen_patterns.insert((rule.pattern.as_str(), tool_key)) {
+                warnings.push(format!(
+                    "rule '{}' repeats an earlier pattern and will never match",
+                    rule.name
+                ));
+            }
         } else if !seen_patterns.insert((rule.pattern.as_str(), tool_key)) {
             warnings.push(format!(
                 "rule '{}' repeats an earlier pattern and will never match",
@@ -406,11 +464,35 @@ pub fn lint_rules(rules: &[Rule]) -> Vec<String> {
             ));
         }
 
-        if tool_key.is_none()
-            && matches!(rule.pattern.trim(), "" | ".*" | "^.*$" | ".+")
-            && global_catch_all.is_none()
-        {
-            global_catch_all = Some(rule.name.as_str());
+        // Flag earlier `allow` rules that may partially shadow a later `block`/`ask` rule
+        // (first-match semantics mean broad allows placed above blocks weaken enforcement).
+        if matches!(rule.action, Action::Block | Action::Ask) {
+            for (allow_name, allow_tool, allow_re) in &prior_allows {
+                let scope_overlaps = allow_tool.is_none() || *allow_tool == tool_lower;
+                if scope_overlaps && allow_re.is_match(&rule.pattern) {
+                    warnings.push(format!(
+                        "rule '{}' ({}) may be shadowed by earlier allow rule '{allow_name}' (move allow rules below block/ask rules)",
+                        rule.name,
+                        rule.action.as_str()
+                    ));
+                }
+            }
+        }
+
+        let is_catch_all = matches!(rule.pattern.trim(), "" | ".*" | "^.*$" | ".+");
+        if is_catch_all {
+            if let Some(tl) = tool_lower.clone() {
+                tool_catch_alls
+                    .entry(tl)
+                    .or_insert_with(|| rule.name.clone());
+            } else if global_catch_all.is_none() {
+                global_catch_all = Some(rule.name.as_str());
+            }
+        }
+        if rule.action == Action::Allow {
+            if let Ok(re) = Regex::new(&rule.pattern) {
+                prior_allows.push((rule.name.clone(), tool_lower, re));
+            }
         }
     }
 
@@ -495,6 +577,16 @@ mod tests {
         let warnings = lint_rules(&rules);
         assert!(warnings.iter().any(|w| w.contains("duplicate")));
         assert!(warnings.iter().any(|w| w.contains("shadowed")));
+
+        let allow_before_block = vec![
+            rule("allow-git", r"git\s+", Action::Allow),
+            rule("block-force", r"git push --force", Action::Block),
+        ];
+        let w2 = lint_rules(&allow_before_block);
+        assert!(
+            w2.iter().any(|w| w.contains("earlier allow rule")),
+            "expected partial allow-shadow warning: {w2:?}"
+        );
     }
 
     #[test]
@@ -567,6 +659,7 @@ mod tests {
                     ts: audit::now_unix(),
                     action: "allow".to_string(),
                     mode: "enforce".to_string(),
+                    request_id: None,
                     source: Some("hook".to_string()),
                     agent: Some("claude".to_string()),
                     tool: Some("Edit".to_string()),
@@ -588,6 +681,7 @@ mod tests {
                     ts: audit::now_unix(),
                     action: "allow".to_string(),
                     mode: "enforce".to_string(),
+                    request_id: None,
                     source: Some("hook".to_string()),
                     agent: Some("claude".to_string()),
                     tool: Some("Bash".to_string()),
@@ -607,6 +701,7 @@ mod tests {
                     ts: audit::now_unix(),
                     action: "allow".to_string(),
                     mode: "enforce".to_string(),
+                    request_id: None,
                     source: Some("hook".to_string()),
                     agent: Some("claude".to_string()),
                     tool: Some("Bash".to_string()),
@@ -642,23 +737,25 @@ mod tests {
         // 1. Direct symlink inside workspace pointing to outside file
         let link_file = ws.join("innocent.txt");
         symlink(&secret, &link_file).unwrap();
-        let ev1 = check_workspace_jail(&["./innocent.txt".to_string()], Some("Write"), &ws);
+        let ev1 = check_workspace_jail(&["./innocent.txt".to_string()], &[], Some("Write"), &ws);
         assert_eq!(ev1.unwrap().rule.as_deref(), Some("workspace-jail"));
 
-        // 2. Symlinked directory inside workspace pointing outside (new file inside it)
+        // 2. Symlinked directory inside workspace pointing outside (with AND without leading `./`)
         let link_dir = ws.join("sub");
         symlink(&outside, &link_dir).unwrap();
-        let ev2 = check_workspace_jail(&["./sub/new.txt".to_string()], Some("Write"), &ws);
+        let ev2 = check_workspace_jail(&["./sub/new.txt".to_string()], &[], Some("Write"), &ws);
         assert_eq!(ev2.unwrap().rule.as_deref(), Some("workspace-jail"));
+        let ev2b = check_workspace_jail(&["sub/new_bare.txt".to_string()], &[], Some("Write"), &ws);
+        assert_eq!(ev2b.unwrap().rule.as_deref(), Some("workspace-jail"));
 
         // 3. Dangling symlink inside workspace pointing to non-existent outside target
         let dangling = ws.join("dangling.txt");
         symlink(outside.join("future.txt"), &dangling).unwrap();
-        let ev3 = check_workspace_jail(&["dangling.txt".to_string()], Some("Write"), &ws);
+        let ev3 = check_workspace_jail(&["dangling.txt".to_string()], &[], Some("Write"), &ws);
         assert_eq!(ev3.unwrap().rule.as_deref(), Some("workspace-jail"));
 
         // 4. Genuine file inside workspace is allowed
-        let ev_ok = check_workspace_jail(&["./safe.txt".to_string()], Some("Write"), &ws);
+        let ev_ok = check_workspace_jail(&["./safe.txt".to_string()], &[], Some("Write"), &ws);
         assert!(ev_ok.is_none());
 
         let _ = std::fs::remove_dir_all(&base);

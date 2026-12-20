@@ -112,8 +112,13 @@ fn ask_telegram(
         let poll_secs = remaining.as_secs().min(MAX_LONG_POLL_SECS);
         let updates =
             get_updates(&token, offset, poll_secs).context("cannot read telegram updates")?;
-        let (new_offset, matched) =
-            scan_updates(&updates, &nonce, expected_chat_id, &config.allowed_user_ids);
+        let (new_offset, matched) = scan_updates(
+            &updates,
+            &nonce,
+            expected_chat_id,
+            message_id,
+            &config.allowed_user_ids,
+        );
         if let Some(new_offset) = new_offset {
             offset = new_offset;
             write_offset(&offset_path, offset);
@@ -241,7 +246,12 @@ fn read_offset(path: &Path) -> u64 {
 }
 
 fn write_offset(path: &Path, offset: u64) {
-    let _ = fs::write(path, offset.to_string());
+    if let Err(err) = fs::write(path, offset.to_string()) {
+        eprintln!(
+            "agent-gate: warning: failed to persist approval offset {}: {err}",
+            path.display()
+        );
+    }
 }
 
 fn json_id_matches(value: Option<&Value>, expected: &str) -> bool {
@@ -253,11 +263,12 @@ fn json_id_matches(value: Option<&Value>, expected: &str) -> bool {
 }
 
 /// Advance the offset past every update and report a verified callback matching
-/// our nonce, expected `chat_id`, and optional `allowed_user_ids`.
+/// our nonce, expected `chat_id`, exact sent `message_id` (when known), and optional `allowed_user_ids`.
 fn scan_updates(
     updates: &Value,
     nonce: &str,
     expected_chat_id: &str,
+    expected_message_id: Option<i64>,
     allowed_user_ids: &[i64],
 ) -> (Option<u64>, Option<(String, bool)>) {
     let mut offset = None;
@@ -274,6 +285,14 @@ fn scan_updates(
         };
         if !json_id_matches(callback.pointer("/message/chat/id"), expected_chat_id) {
             continue;
+        }
+        if let Some(want_mid) = expected_message_id {
+            let got_mid = callback
+                .pointer("/message/message_id")
+                .and_then(Value::as_i64);
+            if got_mid != Some(want_mid) {
+                continue;
+            }
         }
         if !allowed_user_ids.is_empty() {
             let from_id = callback.pointer("/from/id").and_then(Value::as_i64);
@@ -319,14 +338,18 @@ mod tests {
                 "callback_query": {
                     "id": "cb1",
                     "from": {"id": 42},
-                    "message": {"chat": {"id": 12345}},
+                    "message": {"chat": {"id": 12345}, "message_id": 500},
                     "data": "ag1-2:allow"
                 }
             },
         ]));
-        let (offset, matched) = scan_updates(&payload, "ag1-2", "12345", &[42]);
+        let (offset, matched) = scan_updates(&payload, "ag1-2", "12345", Some(500), &[42]);
         assert_eq!(offset, Some(12));
         assert_eq!(matched, Some(("cb1".to_string(), true)));
+
+        // Callback from a different message_id must be rejected (prevents replay / cross-message spoof).
+        let (_, wrong_mid) = scan_updates(&payload, "ag1-2", "12345", Some(501), &[42]);
+        assert_eq!(wrong_mid, None);
     }
 
     #[test]
@@ -351,7 +374,7 @@ mod tests {
                 }
             }
         ]));
-        let (offset, matched) = scan_updates(&payload, "ag1-2", "12345", &[42]);
+        let (offset, matched) = scan_updates(&payload, "ag1-2", "12345", None, &[42]);
         assert_eq!(offset, Some(22));
         assert_eq!(matched, None);
     }
@@ -376,14 +399,14 @@ mod tests {
                 }
             },
         ]));
-        let (offset, matched) = scan_updates(&payload, "ag1-2", "-100123", &[]);
+        let (offset, matched) = scan_updates(&payload, "ag1-2", "-100123", None, &[]);
         assert_eq!(offset, Some(5));
         assert_eq!(matched, Some(("cb3".to_string(), false)));
     }
 
     #[test]
     fn scan_handles_empty_result() {
-        let (offset, matched) = scan_updates(&updates(json!([])), "ag1-2", "12345", &[]);
+        let (offset, matched) = scan_updates(&updates(json!([])), "ag1-2", "12345", None, &[]);
         assert_eq!(offset, None);
         assert_eq!(matched, None);
     }

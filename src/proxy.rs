@@ -205,6 +205,7 @@ pub fn handle_connection(
                     ts: now,
                     action: "block".to_string(),
                     mode: "enforce".to_string(),
+                    request_id: Some(crate::security::generate_request_id()),
                     source: Some("proxy".to_string()),
                     agent: Some(agent_label.clone()),
                     tool: Some("http_request".to_string()),
@@ -245,6 +246,71 @@ pub fn handle_connection(
 
     // Outbound Secret DLP: block requests carrying live API keys or private keys before they leave localhost.
     if traffic_cfg.block_secrets && !req_body.is_empty() {
+        // Fail closed on compressed request bodies (gzip/br/deflate) when DLP is enabled so
+        // secrets cannot bypass text scanning via Content-Encoding compression.
+        if let Some((_, enc)) = headers.iter().find(|(k, v)| {
+            k.eq_ignore_ascii_case("content-encoding")
+                && !v.trim().is_empty()
+                && !v.trim().eq_ignore_ascii_case("identity")
+        }) {
+            let endpoint = forwarded_path
+                .split('?')
+                .next()
+                .unwrap_or(&forwarded_path)
+                .to_string();
+            let now = audit::now_unix();
+            let reason = format!(
+                "compressed request body (Content-Encoding: {}) cannot be inspected by outbound DLP",
+                enc.trim()
+            );
+            let audit_cfg = crate::config::AuditConfig {
+                path: audit_path.to_path_buf(),
+                ..Default::default()
+            };
+            let _ = audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: now,
+                    action: "block".to_string(),
+                    mode: "enforce".to_string(),
+                    request_id: Some(crate::security::generate_request_id()),
+                    source: Some("proxy".to_string()),
+                    agent: Some(agent_label.clone()),
+                    tool: Some("http_request".to_string()),
+                    latency_ms: Some(0),
+                    rule: Some("proxy-dlp".to_string()),
+                    reason: Some(reason.clone()),
+                    command: Some(endpoint.clone()),
+                },
+            );
+            let _ = traffic::append(
+                traffic_cfg,
+                &TrafficRecord {
+                    ts: now,
+                    source: "proxy".to_string(),
+                    agent: agent_label,
+                    provider: provider.clone(),
+                    model: req_model.unwrap_or(provider),
+                    endpoint,
+                    status: 415,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_tokens: 0,
+                    latency_ms: 0,
+                    bytes: req_body.len() as u64,
+                    background: is_idle_background(audit_path, now, traffic_cfg.idle_mins),
+                },
+            );
+            let body = serde_json::json!({
+                "error": {
+                    "type": "agent_gate_dlp",
+                    "message": format!("agent-gate: {reason}")
+                }
+            })
+            .to_string();
+            return write_json(&mut client, 415, "Unsupported Media Type", &body);
+        }
+
         let body_text = String::from_utf8_lossy(&req_body);
         let secret_rules = crate::scan::find_secret_rules(&body_text);
         if !secret_rules.is_empty() {
@@ -266,6 +332,7 @@ pub fn handle_connection(
                     ts: now,
                     action: "block".to_string(),
                     mode: "enforce".to_string(),
+                    request_id: Some(crate::security::generate_request_id()),
                     source: Some("proxy".to_string()),
                     agent: Some(agent_label.clone()),
                     tool: Some("http_request".to_string()),
@@ -1280,5 +1347,68 @@ mod tests {
         assert!(host_is_allowed("127.0.0.1", &allowed));
         assert!(!host_is_allowed("evil-openai.com", &allowed));
         assert!(!host_is_allowed("attacker.example", &allowed));
+    }
+
+    #[test]
+    fn proxy_dlp_rejects_compressed_request_body_with_415() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-proxy-gzip-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let traffic_path = dir.join("traffic.jsonl");
+        let audit_path = dir.join("audit.jsonl");
+
+        let proxy_listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to bind test proxy: {e}"),
+        };
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let cfg = TrafficConfig {
+            path: traffic_path.clone(),
+            ..Default::default()
+        };
+        let opts = ProxyOptions {
+            host: "127.0.0.1".to_string(),
+            port: proxy_addr.port(),
+            upstream: Some("http://127.0.0.1:1".to_string()),
+            agent: Some("gzip-agent".to_string()),
+        };
+        let audit_clone = audit_path.clone();
+        let proxy_thread = thread::spawn(move || {
+            let (stream, _) = proxy_listener.accept().unwrap();
+            handle_connection(stream, &cfg, &audit_clone, &opts).unwrap();
+        });
+
+        let mut client = match TcpStream::connect(proxy_addr) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to connect to test proxy: {e}"),
+        };
+        let gz_bytes = b"\x1f\x8b\x08\x00fake-gzip-payload";
+        write!(
+            client,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {proxy_addr}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            gz_bytes.len()
+        )
+        .unwrap();
+        client.write_all(gz_bytes).unwrap();
+        client.flush().unwrap();
+
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("415 Unsupported Media Type"), "resp: {resp}");
+        assert!(resp.contains("agent_gate_dlp"), "resp: {resp}");
+
+        proxy_thread.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

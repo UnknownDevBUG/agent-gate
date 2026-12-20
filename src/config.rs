@@ -564,6 +564,40 @@ pub fn lint_schema(path: &Path) -> Result<Vec<String>> {
             warnings.push(format!("unknown top-level key '{key}'{hint}"));
         }
     }
+    // Warn if a child policy using `extends:` weakens parent security controls.
+    if let Some(extends_raw) = map
+        .get(serde_yaml_ng::Value::String("extends".to_string()))
+        .and_then(serde_yaml_ng::Value::as_str)
+    {
+        let base_path = resolve_extends_path(&resolved, Path::new(extends_raw));
+        if let (Ok(parent), Ok(effective)) = (load(&base_path), load(&resolved)) {
+            if parent.mode == Mode::Enforce && effective.mode == Mode::Observe {
+                warnings.push(format!(
+                    "policy extends '{}' but downgrades `mode: enforce` to `mode: observe`",
+                    base_path.display()
+                ));
+            }
+            if parent.self_protect && !effective.self_protect {
+                warnings.push(format!(
+                    "policy extends '{}' but disables `self_protect`",
+                    base_path.display()
+                ));
+            }
+            if parent.workspace_only && !effective.workspace_only {
+                warnings.push(format!(
+                    "policy extends '{}' but disables `workspace_only`",
+                    base_path.display()
+                ));
+            }
+            if parent.circuit_breaker.max_repeats > 0 && effective.circuit_breaker.max_repeats == 0
+            {
+                warnings.push(format!(
+                    "policy extends '{}' but disables `circuit_breaker`",
+                    base_path.display()
+                ));
+            }
+        }
+    }
     Ok(warnings)
 }
 

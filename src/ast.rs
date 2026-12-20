@@ -60,6 +60,18 @@ fn visit(node: tree_sitter::Node<'_>, source: &str, depth: usize, out: &mut Vec<
         let text = node_text(node, source).trim().to_string();
         if !text.is_empty() {
             let tokens = command_tokens(node, source);
+            // Emit unquoted/de-obfuscated command (e.g. `r'm' -rf /` -> `rm -rf /`).
+            if !tokens.is_empty() {
+                let rejoined = tokens.join(" ");
+                if rejoined != text {
+                    out.push(rejoined);
+                }
+            }
+            // Extract `env -S "<cmd>"` payload before prefix unwrapping discards it.
+            if let Some(env_s) = extract_env_split_string(&tokens) {
+                out.push(env_s.clone());
+                collect(&env_s, depth + 1, out);
+            }
             let unwrapped = unwrap_prefixes(&tokens);
 
             // Emit unwrapped command (e.g. `sudo rm -rf /` -> `rm -rf /`) so anchored rules match.
@@ -127,7 +139,43 @@ fn command_tokens(command_node: tree_sitter::Node<'_>, source: &str) -> Vec<Stri
     tokens
 }
 
-/// Strip transparent launcher prefixes (`env`, `sudo`, `command`, `exec`, `nohup`, `time`).
+/// Extract the split-string command from `env -S "<cmd>"` (or `env --split-string=<cmd>`).
+#[cfg(feature = "ast")]
+fn extract_env_split_string(tokens: &[String]) -> Option<String> {
+    let (first, rest) = tokens.split_first()?;
+    if basename(first) != "env" {
+        return None;
+    }
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = &rest[i];
+        if arg == "--" {
+            return None;
+        }
+        if arg == "-S" || arg == "--split-string" {
+            return rest.get(i + 1).cloned();
+        }
+        if let Some(val) = arg.strip_prefix("--split-string=") {
+            return Some(val.to_string());
+        }
+        if let Some(val) = arg.strip_prefix("-S") {
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+        if arg == "-u" || arg == "-C" {
+            i += 2;
+        } else if arg.starts_with('-') || arg.contains('=') {
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+/// Strip transparent launcher prefixes (`env`, `sudo`, `command`, `exec`, `nohup`, `time`,
+/// `timeout`, `nice`, `stdbuf`, `builtin`, `xargs`).
 #[cfg(feature = "ast")]
 fn unwrap_prefixes(mut tokens: &[String]) -> &[String] {
     while let Some((first, rest)) = tokens.split_first() {
@@ -141,7 +189,7 @@ fn unwrap_prefixes(mut tokens: &[String]) -> &[String] {
                         i += 1;
                         break;
                     }
-                    if arg == "-u" || arg == "-C" || arg == "-S" {
+                    if arg == "-u" || arg == "-C" || arg == "-S" || arg == "--split-string" {
                         i += 2;
                     } else if arg.starts_with('-') || arg.contains('=') {
                         i += 1;
@@ -172,7 +220,84 @@ fn unwrap_prefixes(mut tokens: &[String]) -> &[String] {
                 }
                 tokens = rest.get(i..).unwrap_or(&[]);
             }
-            "command" | "exec" | "nohup" | "time" => {
+            "timeout" => {
+                let mut i = 0;
+                while i < rest.len() {
+                    let arg = &rest[i];
+                    if arg == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(arg.as_str(), "-k" | "-s" | "--kill-after" | "--signal") {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        // Skip the duration positional argument (e.g. `5`, `10s`).
+                        i += 1;
+                        break;
+                    }
+                }
+                tokens = rest.get(i..).unwrap_or(&[]);
+            }
+            "nice" => {
+                let mut i = 0;
+                while i < rest.len() {
+                    let arg = &rest[i];
+                    if arg == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if arg == "-n" || arg == "--adjustment" {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                tokens = rest.get(i..).unwrap_or(&[]);
+            }
+            "stdbuf" => {
+                let mut i = 0;
+                while i < rest.len() {
+                    let arg = &rest[i];
+                    if arg == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(arg.as_str(), "-i" | "-o" | "-e") {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                tokens = rest.get(i..).unwrap_or(&[]);
+            }
+            "xargs" => {
+                let mut i = 0;
+                while i < rest.len() {
+                    let arg = &rest[i];
+                    if arg == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(
+                        arg.as_str(),
+                        "-I" | "-J" | "-L" | "-n" | "-P" | "-s" | "-d" | "-E" | "-a"
+                    ) {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                tokens = rest.get(i..).unwrap_or(&[]);
+            }
+            "command" | "exec" | "nohup" | "time" | "builtin" => {
                 let mut i = 0;
                 while i < rest.len() {
                     let arg = &rest[i];
@@ -228,7 +353,13 @@ fn nested_script(tokens: &[String]) -> Option<String> {
         }
         if arg.starts_with('-') && arg.len() > 1 {
             if arg[1..].contains('c') {
-                return args.get(i + 1).cloned();
+                // Handle POSIX `sh -c -- 'cmd'` as well as `sh -c 'cmd'`.
+                let next_idx = if args.get(i + 1).map(String::as_str) == Some("--") {
+                    i + 2
+                } else {
+                    i + 1
+                };
+                return args.get(next_idx).cloned();
             }
             i += 1;
             continue;
@@ -246,23 +377,119 @@ fn basename(cmd: &str) -> &str {
 
 #[cfg(feature = "ast")]
 fn unquote_token(value: &str) -> String {
-    let value = value.trim();
-    if value.len() >= 3 && value.starts_with("$'") && value.ends_with('\'') {
-        let inner = &value[2..value.len() - 1];
-        return inner
-            .replace("\\'", "'")
-            .replace("\\\\", "\\")
-            .replace("\\n", "\n")
-            .replace("\\t", "\t");
+    // Decode concatenated POSIX quotes (`r'm'`, `"r"m`, `$'r\x6d'`) so quote-splitting obfuscation
+    // cannot hide commands from policy rules.
+    let bytes = value.trim().as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\'' {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                    match bytes[i] {
+                        b'n' => {
+                            out.push('\n');
+                            i += 1;
+                        }
+                        b't' => {
+                            out.push('\t');
+                            i += 1;
+                        }
+                        b'r' => {
+                            out.push('\r');
+                            i += 1;
+                        }
+                        b'\\' => {
+                            out.push('\\');
+                            i += 1;
+                        }
+                        b'\'' => {
+                            out.push('\'');
+                            i += 1;
+                        }
+                        b'x' if i + 2 < bytes.len() => {
+                            let hex = &bytes[i + 1..=(i + 2).min(bytes.len() - 1)];
+                            if let Ok(s) = std::str::from_utf8(hex) {
+                                if let Ok(v) = u8::from_str_radix(s, 16) {
+                                    out.push(v as char);
+                                    i += 3;
+                                    continue;
+                                }
+                            }
+                            out.push('x');
+                            i += 1;
+                        }
+                        d @ b'0'..=b'7' => {
+                            let mut val = (d - b'0') as u32;
+                            let mut consumed = 1;
+                            while consumed < 3
+                                && i + consumed < bytes.len()
+                                && matches!(bytes[i + consumed], b'0'..=b'7')
+                            {
+                                val = val * 8 + (bytes[i + consumed] - b'0') as u32;
+                                consumed += 1;
+                            }
+                            if let Some(ch) = char::from_u32(val) {
+                                out.push(ch);
+                            }
+                            i += consumed;
+                        }
+                        other => {
+                            out.push(other as char);
+                            i += 1;
+                        }
+                    }
+                } else {
+                    out.push(bytes[i] as char);
+                    i += 1;
+                }
+            }
+            if i < bytes.len() && bytes[i] == b'\'' {
+                i += 1;
+            }
+        } else if bytes[i] == b'\'' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'\'' {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'\'' {
+                i += 1;
+            }
+        } else if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    let next = bytes[i + 1];
+                    if matches!(next, b'"' | b'\\' | b'$' | b'`') {
+                        out.push(next as char);
+                        i += 2;
+                        continue;
+                    }
+                }
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'"' {
+                i += 1;
+            }
+        } else if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            out.push(bytes[i + 1] as char);
+            i += 2;
+        } else {
+            // Preserve multi-byte UTF-8 characters outside quotes safely.
+            let rest = &value.trim()[i..];
+            if let Some(ch) = rest.chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
     }
-    if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
-        return value[1..value.len() - 1].to_string();
-    }
-    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        let inner = &value[1..value.len() - 1];
-        return inner.replace("\\\"", "\"").replace("\\\\", "\\");
-    }
-    value.to_string()
+    out
 }
 
 #[cfg(all(test, feature = "ast"))]
@@ -337,5 +564,25 @@ mod tests {
     #[test]
     fn skips_original_and_stays_quiet_on_plain_commands() {
         assert!(expanded("ls -la").is_empty());
+    }
+
+    #[test]
+    fn catches_dash_c_double_dash_env_split_launchers_and_quote_obfuscation() {
+        for case in [
+            "bash -c -- 'rm -rf /tmp/x'",
+            "/bin/sh -lc -- 'rm -rf /tmp/x'",
+            "env -S 'rm -rf /tmp/x'",
+            "timeout 5 rm -rf /tmp/x",
+            "nice -n 10 rm -rf /tmp/x",
+            "r'm' -rf /tmp/x",
+            "$'r\\x6d' -rf /tmp/x",
+            "find . | xargs -I{} rm -rf /tmp/x",
+        ] {
+            let found = expanded(case);
+            assert!(
+                found.iter().any(|c| c.contains("rm -rf /tmp/x")),
+                "failed to expand obfuscation '{case}' -> {found:?}"
+            );
+        }
     }
 }

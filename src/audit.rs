@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +32,8 @@ pub struct Record {
     pub ts: u64,
     pub action: String,
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,20 +100,28 @@ pub fn resolve_path(path: &Path) -> PathBuf {
 }
 
 pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
+    append_with_lock_timeout(config, record, std::time::Duration::from_secs(2))
+}
+
+fn append_with_lock_timeout(
+    config: &AuditConfig,
+    record: &Record,
+    timeout: std::time::Duration,
+) -> Result<()> {
     let path = resolve_path(&config.path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create audit directory {}", parent.display()))?;
     }
-    // Serialize read-last-hash + append via OS kernel file lock (auto-released even on SIGKILL).
+    // Fail closed if the OS kernel lock cannot be acquired — never append an unlocked hash entry.
     let mut lock_os = path.as_os_str().to_os_string();
     lock_os.push(".lock");
     let _lock = KernelFileLock::acquire_until(
         Path::new(&lock_os),
-        std::time::Instant::now() + std::time::Duration::from_secs(2),
+        std::time::Instant::now() + timeout,
         std::time::Duration::from_millis(5),
     )
-    .ok();
+    .with_context(|| format!("failed to acquire audit lock for {}", path.display()))?;
     let prev_hash = last_entry_hash(&path).unwrap_or_else(|| GENESIS_HASH.to_string());
     let mut obj = match serde_json::to_value(record)? {
         Value::Object(m) => m,
@@ -176,10 +186,11 @@ impl Drop for KernelFileLock {
     }
 }
 
+/// Read the `hash` of the last non-empty JSONL entry in O(1) using `SeekFrom::End`,
+/// falling back to a full scan only if the last line exceeds 8 KiB.
 fn last_entry_hash(path: &Path) -> Option<String> {
-    let lines = tail(path, 1).ok()?;
-    let last = lines.last()?;
-    serde_json::from_str::<Value>(last)
+    let last = read_last_nonempty_line(path)?;
+    serde_json::from_str::<Value>(&last)
         .ok()?
         .get("hash")
         .and_then(Value::as_str)
@@ -187,9 +198,43 @@ fn last_entry_hash(path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+fn read_last_nonempty_line(path: &Path) -> Option<String> {
+    const TAIL_WINDOW: u64 = 8192;
+    let mut file = fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+    let start = len.saturating_sub(TAIL_WINDOW);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let trimmed = text.trim_end_matches(['\n', '\r']);
+    if trimmed.is_empty() {
+        return tail(path, 1).ok()?.pop();
+    }
+    if start == 0 {
+        return trimmed
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(str::to_string);
+    }
+    // If there is a newline inside the window, everything after the last newline is a complete line.
+    if let Some(pos) = trimmed.rfind('\n') {
+        let candidate = trimmed[pos + 1..].trim();
+        if !candidate.is_empty() {
+            return Some(candidate.to_string());
+        }
+    }
+    // Fallback for single lines longer than 8 KiB.
+    tail(path, 1).ok()?.pop()
+}
+
 fn compute_entry_hash(obj: &serde_json::Map<String, Value>, prev_hash: &str) -> String {
-    let canonical = json!([
-        prev_hash,
+    let mut fields = vec![
+        Value::String(prev_hash.to_string()),
         obj.get("ts").cloned().unwrap_or(Value::Null),
         obj.get("action").cloned().unwrap_or(Value::Null),
         obj.get("mode").cloned().unwrap_or(Value::Null),
@@ -200,8 +245,12 @@ fn compute_entry_hash(obj: &serde_json::Map<String, Value>, prev_hash: &str) -> 
         obj.get("rule").cloned().unwrap_or(Value::Null),
         obj.get("reason").cloned().unwrap_or(Value::Null),
         obj.get("command").cloned().unwrap_or(Value::Null),
-    ])
-    .to_string();
+    ];
+    // Append `request_id` only when present so v0.8-v1.2 entries remain 100% verifiable.
+    if let Some(req_id) = obj.get("request_id") {
+        fields.push(req_id.clone());
+    }
+    let canonical = Value::Array(fields).to_string();
     sha256_hex(canonical.as_bytes())
 }
 
@@ -250,13 +299,6 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
                 }
             }
             (Some(got_hash), Some(got_prev)) => {
-                if let Some(exp) = expected_prev.as_deref() {
-                    if got_prev != exp {
-                        report.errors.push(format!(
-                            "line {line_no}: broken chain (prev_hash mismatch — entry deleted or reordered)"
-                        ));
-                    }
-                }
                 let recomputed = compute_entry_hash(&obj, got_prev);
                 if got_hash != recomputed {
                     report
@@ -265,7 +307,26 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
                 } else {
                     report.verified_lines += 1;
                 }
-                expected_prev = Some(got_hash.to_string());
+                if let Some(exp) = expected_prev.as_deref() {
+                    if got_prev != exp {
+                        report.errors.push(format!(
+                            "line {line_no}: broken chain (prev_hash mismatch — entry deleted or reordered)"
+                        ));
+                    }
+                    expected_prev = Some(got_hash.to_string());
+                } else if got_prev == GENESIS_HASH {
+                    expected_prev = Some(got_hash.to_string());
+                } else if obj.get("rule").and_then(Value::as_str) == Some("audit-rotate")
+                    && got_prev.starts_with("rotated:")
+                {
+                    let anchor = got_prev.trim_start_matches("rotated:");
+                    expected_prev = Some(anchor.to_string());
+                } else {
+                    report.errors.push(format!(
+                        "line {line_no}: chain does not start at genesis or rotation checkpoint (possible head truncation)"
+                    ));
+                    expected_prev = Some(got_hash.to_string());
+                }
             }
             _ => {
                 report.errors.push(format!(
@@ -414,7 +475,42 @@ pub fn prune_jsonl_bytes(path: &Path, max_days: u32, max_bytes: u64) -> Result<(
         return Ok(());
     }
 
-    let mut rewritten = kept.join("\n");
+    // If pruning removed earlier hashed entries from a hash-chained audit log, prepend a signed
+    // rotation checkpoint so `verify_chain` can distinguish legitimate rotation from head truncation.
+    let mut final_lines: Vec<String> = Vec::with_capacity(kept.len() + 1);
+    if kept.len() < lines.len() {
+        if let Some(first_kept) = kept.first() {
+            if let Ok(Value::Object(first_obj)) = serde_json::from_str::<Value>(first_kept) {
+                let first_is_hashed = first_obj.get("hash").and_then(Value::as_str).is_some();
+                let first_prev = first_obj.get("prev_hash").and_then(Value::as_str);
+                let first_is_checkpoint =
+                    first_obj.get("rule").and_then(Value::as_str) == Some("audit-rotate");
+                if first_is_hashed && !first_is_checkpoint {
+                    if let Some(anchor) = first_prev {
+                        if anchor != GENESIS_HASH && !anchor.starts_with("rotated:") {
+                            let rot_prev = format!("rotated:{anchor}");
+                            let mut cp = serde_json::Map::new();
+                            cp.insert("ts".to_string(), json!(now_unix()));
+                            cp.insert("action".to_string(), json!("rotate"));
+                            cp.insert("mode".to_string(), json!("system"));
+                            cp.insert("source".to_string(), json!("audit"));
+                            cp.insert("rule".to_string(), json!("audit-rotate"));
+                            cp.insert("reason".to_string(), json!("pruned older audit entries"));
+                            let cp_hash = compute_entry_hash(&cp, &rot_prev);
+                            cp.insert("prev_hash".to_string(), json!(rot_prev));
+                            cp.insert("hash".to_string(), json!(cp_hash));
+                            if let Ok(line) = serde_json::to_string(&Value::Object(cp)) {
+                                final_lines.push(line);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    final_lines.extend(kept.into_iter().map(str::to_string));
+
+    let mut rewritten = final_lines.join("\n");
     if !rewritten.is_empty() {
         rewritten.push('\n');
     }
@@ -631,6 +727,7 @@ mod tests {
                     ts: now_unix() + i as u64,
                     action: if i == 1 { "block" } else { "allow" }.to_string(),
                     mode: "enforce".to_string(),
+                    request_id: Some(format!("req_{i}")),
                     source: Some("hook".to_string()),
                     agent: Some("claude".to_string()),
                     tool: Some("Bash".to_string()),
@@ -662,6 +759,99 @@ mod tests {
     }
 
     #[test]
+    fn verify_chain_detects_head_truncation_and_accepts_legitimate_prune_checkpoint() {
+        let path = temp_file("head-trunc.jsonl");
+        let cfg = AuditConfig {
+            path: path.clone(),
+            max_days: 30,
+            max_mb: 20,
+        };
+        let now = now_unix();
+        for (i, age_days) in [40u64, 40, 0, 0].iter().enumerate() {
+            append(
+                &cfg,
+                &Record {
+                    ts: now.saturating_sub(age_days * 86_400) + i as u64,
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    request_id: Some(format!("req_ht_{i}")),
+                    source: Some("hook".to_string()),
+                    agent: Some("claude".to_string()),
+                    tool: Some("Bash".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some(format!("echo {i}")),
+                },
+            )
+            .unwrap();
+        }
+        // Legitimate age-based prune already ran inside `append`, leaving a signed rotation checkpoint.
+        let rep = verify_chain(&path).unwrap();
+        assert!(rep.is_ok(), "rotated chain should verify: {:?}", rep.errors);
+
+        // Now simulate an attacker deleting line 1 (the checkpoint) to hide earlier entries.
+        let content = fs::read_to_string(&path).unwrap();
+        let truncated: String = content.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        fs::write(&path, truncated).unwrap();
+        let bad = verify_chain(&path).unwrap();
+        assert!(!bad.is_ok());
+        assert!(
+            bad.errors
+                .iter()
+                .any(|e| e.contains("head truncation") || e.contains("genesis")),
+            "errors: {:?}",
+            bad.errors
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn append_fails_closed_when_kernel_lock_is_held() {
+        let path = temp_file("lock-fail.jsonl");
+        let mut lock_os = path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let held = KernelFileLock::acquire_until(
+            Path::new(&lock_os),
+            std::time::Instant::now() + std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+        )
+        .unwrap();
+
+        let cfg = AuditConfig {
+            path: path.clone(),
+            max_days: 30,
+            max_mb: 20,
+        };
+        let res = append_with_lock_timeout(
+            &cfg,
+            &Record {
+                ts: now_unix(),
+                action: "block".to_string(),
+                mode: "enforce".to_string(),
+                request_id: Some("req_locked".to_string()),
+                source: Some("hook".to_string()),
+                agent: Some("claude".to_string()),
+                tool: Some("Bash".to_string()),
+                latency_ms: Some(1),
+                rule: Some("test".to_string()),
+                reason: None,
+                command: Some("rm -rf /".to_string()),
+            },
+            std::time::Duration::from_millis(30),
+        );
+        assert!(res.is_err(), "must fail closed instead of writing unlocked");
+        assert!(
+            !path.exists(),
+            "must not create/write audit log without lock"
+        );
+
+        drop(held);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(Path::new(&lock_os));
+    }
+
+    #[test]
     fn parallel_audit_appends_preserve_hash_chain() {
         let path = std::env::temp_dir().join(format!(
             "agent-gate-chain-par-{}-{}.jsonl",
@@ -684,6 +874,7 @@ mod tests {
                                 ts: now_unix(),
                                 action: "allow".to_string(),
                                 mode: "enforce".to_string(),
+                                request_id: Some(format!("req_par_{tid}_{i}")),
                                 source: Some("hook".to_string()),
                                 agent: Some("claude".to_string()),
                                 tool: Some("Bash".to_string()),
@@ -704,6 +895,42 @@ mod tests {
         let rep = verify_chain(&path).unwrap();
         assert!(rep.is_ok(), "errors: {:?}", rep.errors);
         assert_eq!(rep.verified_lines, 30);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn last_entry_hash_reads_large_audit_log_via_tail_seek() {
+        let path = temp_file("large-tail.jsonl");
+        let cfg = AuditConfig {
+            path: path.clone(),
+            max_days: 30,
+            max_mb: 20,
+        };
+        // Write > 16 KiB of chained entries so `read_last_nonempty_line` exercises `SeekFrom::Start`.
+        let pad = "x".repeat(400);
+        for i in 0..50 {
+            append(
+                &cfg,
+                &Record {
+                    ts: now_unix() + i as u64,
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    request_id: Some(format!("req_big_{i}")),
+                    source: Some("hook".to_string()),
+                    agent: Some("claude".to_string()),
+                    tool: Some("Bash".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some(format!("echo {i} {pad}")),
+                },
+            )
+            .unwrap();
+        }
+        assert!(fs::metadata(&path).unwrap().len() > 16_384);
+        let rep = verify_chain(&path).unwrap();
+        assert!(rep.is_ok(), "errors: {:?}", rep.errors);
+        assert_eq!(rep.verified_lines, 50);
         let _ = fs::remove_file(&path);
     }
 }

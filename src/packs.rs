@@ -81,7 +81,7 @@ rules:
     reason: potential DNS data exfiltration via command substitution
 
   - name: block-find-xargs-delete
-    pattern: '(?i)(\bfind\s+(/|~|\*)\b[^\n]*-delete\b|\bxargs\b[^\n]*\brm\s+-[a-z]*r[a-z]*f)'
+    pattern: '(?i)(\bfind\s+(/|~|\*)[^\n]*-delete\b|\bxargs\b[^\n]*\brm\s+-[a-z]*r[a-z]*f)'
     action: block
     reason: bulk recursive deletion via find or xargs
 

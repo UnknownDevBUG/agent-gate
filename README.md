@@ -133,9 +133,10 @@ tree-sitter and the C toolchain out of the build.
 
 ```sh
 agent-gate init --pack strict --mode observe   # writes ./agent-gate.yaml
-agent-gate check                               # validates YAML, regexes, rule shadowing, permissions, env
+agent-gate doctor --bom                        # audits hooks, MCP, lock, skills, audit chain + AIBOM
 agent-gate eval "rm -rf /"                     # dry-run a command (exit 2)
-agent-gate scan-installed                      # scan installed agent skills, hooks, and MCP configs
+agent-gate audit-verify                        # verifies SHA-256 tamper-evident audit hash chain
+agent-gate report --format csv --window 24h    # exports guard + token usage summary
 ```
 
 See [USAGE.md](USAGE.md) for the full guide.
@@ -191,6 +192,7 @@ for indirect prompt injection and invisible Unicode smuggling (blocked in `enfor
 `--policy <file>`, else `AGENT_GATE_POLICY`, else `./agent-gate.yaml`, else `~/.config/agent-gate.yaml`.
 
 ```yaml
+extends: ~/.config/agent-gate.yaml  # optional: inherit global policy; local rules evaluate first
 mode: enforce            # or observe: log decisions, never block
 self_protect: true       # block tampering with policy, hook configs, or audit log
 workspace_only: false    # set true to block Write/Edit outside current working directory
@@ -259,8 +261,11 @@ entries atomically by age (`max_days`) and size cap (`max_mb`, keeping newest li
 | `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) recording API metadata & token counts (zero API keys/bodies logged) |
 | `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |
 | `mode <observe\|enforce>` | switch active policy mode in place |
+| `doctor [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain (+ AIBOM) |
+| `report [--format text\|json\|csv] [--window 24h]` | export guard decisions and token usage summaries (redacted metadata only) |
+| `audit-verify [--file F]` | verify SHA-256 hash-chain integrity of `audit.jsonl` (detects edited/deleted entries) |
 | `status` | show policy, detected connectors, universally discovered MCP configs, channels, and audit summary |
-| `hook` | provider-agnostic hook evaluator (auto-extracts any JSON schema; native output for Claude, Cursor, Gemini, or universal exit 2) |
+| `hook` | provider-agnostic PreToolUse & PostToolUse evaluator (auto-extracts any JSON schema; blocks indirect prompt injection in tool outputs) |
 | `check` | validate YAML, compile regexes, flag shadowed rules, permissions, and missing env vars |
 | `eval <cmd> [--tool T]` | dry-run a command and show matched rule plus AST expansions |
 | `init [--pack default\|strict\|paranoid]` | write a starter policy file from a built-in pack |

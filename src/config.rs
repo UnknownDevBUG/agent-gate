@@ -1,8 +1,13 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::audit;
+
+const MAX_EXTENDS_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +157,10 @@ impl Default for CircuitBreakerConfig {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
+    /// Optional base policy file to inherit from (e.g. `~/.config/agent-gate.yaml`).
+    /// Local rules evaluate before inherited rules (first match wins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<PathBuf>,
     #[serde(default)]
     pub mode: Mode,
     /// Block agent attempts to tamper with agent-gate policy, hook configs, or audit logs.
@@ -301,6 +310,7 @@ impl Default for WebhookConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            extends: None,
             mode: Mode::Enforce,
             self_protect: default_self_protect(),
             workspace_only: false,
@@ -320,11 +330,137 @@ impl Default for Config {
 }
 
 pub fn load(path: &Path) -> Result<Config> {
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("cannot read policy file {}", path.display()))?;
-    let config: Config = serde_yaml_ng::from_str(&text)
-        .with_context(|| format!("invalid policy file {}", path.display()))?;
-    Ok(config)
+    let mut visited = HashSet::new();
+    load_recursive(path, 0, &mut visited)
+}
+
+fn load_recursive(path: &Path, depth: usize, visited: &mut HashSet<PathBuf>) -> Result<Config> {
+    if depth > MAX_EXTENDS_DEPTH {
+        bail!(
+            "policy `extends` nesting exceeds maximum depth ({MAX_EXTENDS_DEPTH}) at {}",
+            path.display()
+        );
+    }
+    let resolved = audit::resolve_path(path);
+    let canon = fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+    if !visited.insert(canon.clone()) {
+        bail!(
+            "circular policy `extends` reference detected at {}",
+            resolved.display()
+        );
+    }
+    let text = fs::read_to_string(&resolved)
+        .with_context(|| format!("cannot read policy file {}", resolved.display()))?;
+    let raw_val: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
+        .with_context(|| format!("invalid policy file {}", resolved.display()))?;
+    let child: Config = serde_yaml_ng::from_value(raw_val.clone())
+        .with_context(|| format!("invalid policy file {}", resolved.display()))?;
+
+    let Some(parent_ref) = child.extends.as_deref() else {
+        return Ok(child);
+    };
+    let parent_path = resolve_extends_path(&resolved, parent_ref);
+    let parent = load_recursive(&parent_path, depth + 1, visited)?;
+    Ok(merge_configs(parent, child, &raw_val))
+}
+
+fn resolve_extends_path(child_path: &Path, extends_ref: &Path) -> PathBuf {
+    let text = extends_ref.to_string_lossy();
+    if text == "~" || text.starts_with("~/") || extends_ref.is_absolute() {
+        return audit::resolve_path(extends_ref);
+    }
+    child_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join(extends_ref))
+        .unwrap_or_else(|| extends_ref.to_path_buf())
+}
+
+fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value) -> Config {
+    let has = |key: &str| {
+        child_raw
+            .as_mapping()
+            .is_some_and(|m| m.contains_key(serde_yaml_ng::Value::String(key.to_string())))
+    };
+
+    // Child rules evaluate FIRST (first match wins), followed by inherited parent rules.
+    let mut rules = child.rules;
+    rules.extend(parent.rules);
+
+    let mut extra_paths = child.extra_paths;
+    for p in parent.extra_paths {
+        if !extra_paths.contains(&p) {
+            extra_paths.push(p);
+        }
+    }
+
+    let mut connectors = child.connectors;
+    for c in parent.connectors {
+        if !connectors
+            .iter()
+            .any(|x| x.name.eq_ignore_ascii_case(&c.name))
+        {
+            connectors.push(c);
+        }
+    }
+
+    Config {
+        extends: child.extends,
+        mode: if has("mode") { child.mode } else { parent.mode },
+        self_protect: if has("self_protect") {
+            child.self_protect
+        } else {
+            parent.self_protect
+        },
+        workspace_only: if has("workspace_only") {
+            child.workspace_only
+        } else {
+            parent.workspace_only
+        },
+        circuit_breaker: if has("circuit_breaker") {
+            child.circuit_breaker
+        } else {
+            parent.circuit_breaker
+        },
+        format: if has("format") {
+            child.format
+        } else {
+            parent.format
+        },
+        command_path: if has("command_path") {
+            child.command_path
+        } else {
+            parent.command_path
+        },
+        extra_paths,
+        auto_extract: if has("auto_extract") {
+            child.auto_extract
+        } else {
+            parent.auto_extract
+        },
+        connectors,
+        approval: if has("approval") {
+            child.approval
+        } else {
+            parent.approval
+        },
+        alerts: if has("alerts") {
+            child.alerts
+        } else {
+            parent.alerts
+        },
+        audit: if has("audit") {
+            child.audit
+        } else {
+            parent.audit
+        },
+        traffic: if has("traffic") {
+            child.traffic
+        } else {
+            parent.traffic
+        },
+        rules,
+    }
 }
 
 /// Persist core runtime settings (from TUI Settings tab) while preserving rules and structure.
@@ -446,4 +582,60 @@ fn ensure_submap<'a>(
     map.get_mut(&k)
         .and_then(serde_yaml_ng::Value::as_mapping_mut)
         .expect("inserted mapping")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extends_inherits_parent_fields_and_places_child_rules_first() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-extends-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("base.yaml");
+        let child = dir.join("child.yaml");
+
+        fs::write(
+            &base,
+            "mode: observe\nworkspace_only: true\naudit:\n  max_days: 90\nrules:\n  - name: parent-block\n    pattern: 'kubectl'\n    action: block\n",
+        )
+        .unwrap();
+        fs::write(
+            &child,
+            "extends: ./base.yaml\nrules:\n  - name: child-allow\n    pattern: 'kubectl get'\n    action: allow\n",
+        )
+        .unwrap();
+
+        let cfg = load(&child).unwrap();
+        assert_eq!(cfg.mode, Mode::Observe);
+        assert!(cfg.workspace_only);
+        assert_eq!(cfg.audit.max_days, 90);
+        assert_eq!(cfg.rules.len(), 2);
+        assert_eq!(cfg.rules[0].name, "child-allow");
+        assert_eq!(cfg.rules[1].name, "parent-block");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn circular_extends_fails_closed() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-cycle-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.yaml");
+        let b = dir.join("b.yaml");
+        fs::write(&a, "extends: ./b.yaml\n").unwrap();
+        fs::write(&b, "extends: ./a.yaml\n").unwrap();
+
+        let err = load(&a).unwrap_err();
+        assert!(err.to_string().contains("circular"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

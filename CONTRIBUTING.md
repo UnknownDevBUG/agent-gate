@@ -40,21 +40,23 @@ cargo test --features ast
 | File | Purpose |
 | --- | --- |
 | `src/main.rs` | CLI (clap), `hook`, `check`, `eval`, `init`, `logs`, `show-config` |
-| `src/config.rs` | YAML policy schema and loader |
-| `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env` + custom YAML connectors |
+| `src/config.rs` | YAML policy schema, loader, and `extends:` inheritance |
+| `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env` + custom connectors + hook audit |
+| `src/doctor.rs` | machine-wide guardrail health audit and Agent Bill of Materials (`doctor --bom`) |
 | `src/mcp_wrap.rs` | universal `mcpServers` auto-discovery and `mcp-wrap` / `--undo` |
 | `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
-| `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, built-in `self_protect`, rule linter |
-| `src/protocol.rs` | universal payload auto-extraction and native Claude/Cursor/Gemini/Generic formatting |
+| `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, `self_protect`, workspace jail, circuit breaker |
+| `src/protocol.rs` | universal PreToolUse & PostToolUse payload extraction and native formatting |
 | `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
 | `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
 | `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
 | `src/proxy.rs` | opt-in loopback reverse proxy (`agent-gate proxy`) with token budget caps |
+| `src/report.rs` | redacted guard & token usage report exporter (`text`, `json`, `csv`) |
 | `src/sandbox.rs` | OS-level sandbox runner (macOS Seatbelt / Linux `bwrap`) |
 | `src/shell.rs` | `wrap` and `shell` shim |
-| `src/ast.rs` | shell AST expansion (`ast` feature) |
+| `src/ast.rs` | shell AST expansion and path normalization (`ast` feature) |
 | `src/approval.rs` | Telegram approval, fails closed |
-| `src/audit.rs` | audit JSONL, redaction, age + size pruning |
+| `src/audit.rs` | hash-chained SHA-256 audit JSONL, verification, redaction, age + size pruning |
 | `src/scan.rs` | pre-install scanner for `SKILL.md` and MCP configs |
 | `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
 | `src/tui.rs` | Live Monitor event loop & Guard tab |

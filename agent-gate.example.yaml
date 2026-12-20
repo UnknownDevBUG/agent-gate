@@ -1,5 +1,8 @@
 # agent-gate policy — copy to agent-gate.yaml (or run `agent-gate init`) and adjust.
 #
+# Optional: inherit rules and defaults from a base policy (local rules evaluate first).
+# extends: ~/.config/agent-gate.yaml
+
 # mode:
 #   observe — log decisions only, never block (rollout)
 #   enforce — block/ask according to rules (default)

@@ -4,6 +4,7 @@ mod ast;
 mod audit;
 mod config;
 mod connectors;
+mod doctor;
 mod lock;
 mod mcp;
 mod mcp_wrap;
@@ -11,6 +12,7 @@ mod packs;
 mod policy;
 mod protocol;
 mod proxy;
+mod report;
 mod sandbox;
 mod scan;
 mod shell;
@@ -96,6 +98,30 @@ enum Command {
     },
     /// Show policy, detected connectors, discovered MCP configs, channels, and audit summary
     Status,
+    /// Run a machine-wide guardrail health audit (and optional Agent Bill of Materials with --bom)
+    Doctor {
+        /// Include an Agent Bill of Materials (AIBOM) inventory of agents, hooks, and MCP configs
+        #[arg(long)]
+        bom: bool,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export guard & token usage summaries as text, JSON, or CSV
+    Report {
+        /// Output format: text, json, or csv
+        #[arg(long, default_value = "text")]
+        format: String,
+        /// Time window: 1h, 24h, 7d, 30d, or all
+        #[arg(long, default_value = "24h")]
+        window: String,
+    },
+    /// Verify the SHA-256 tamper-evident hash chain of audit.jsonl
+    AuditVerify {
+        /// Override audit log path
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
     /// Evaluate a hook payload from stdin against the policy (provider-agnostic)
     Hook,
     /// Validate policy syntax, regexes, rule hygiene, permissions, and env vars
@@ -311,6 +337,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             connectors::run_status(&policy_path)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Doctor { bom, json } => doctor::run(&policy_path, bom, json),
+        Command::Report { format, window } => {
+            report::run(&policy_path, &format, &window)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::AuditVerify { file } => run_audit_verify(&policy_path, file),
         Command::Hook => run_hook(&policy_path),
         Command::Check => run_check(&policy_path),
         Command::Eval { command, tool } => run_eval(&policy_path, &command, tool.as_deref()),
@@ -487,6 +519,18 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     let fmt = protocol::resolve_format(config.format, &payload);
     let agent = protocol::detect_agent(&payload, fmt);
     let tool_name = protocol::extract_tool_name(&payload);
+
+    if protocol::is_post_tool_event(&payload) {
+        return handle_post_tool_hook(
+            &config,
+            fmt,
+            &agent,
+            tool_name.as_deref(),
+            &payload,
+            started,
+        );
+    }
+
     let targets = protocol::extract_targets(&payload, &config);
     let primary_cmd = targets.first().map(String::as_str);
     let evaluation = evaluate_targets(
@@ -594,6 +638,96 @@ fn emit_allow(fmt: Format) {
         Format::Cursor => println!(r#"{{"permission":"allow"}}"#),
         Format::Gemini => println!(r#"{{"decision":"allow"}}"#),
         Format::Claude | Format::Generic | Format::Auto => {}
+    }
+}
+
+/// Scan `PostToolUse` / `AfterTool` tool outputs for indirect prompt injection or Unicode smuggling.
+fn handle_post_tool_hook(
+    config: &Config,
+    fmt: Format,
+    agent: &str,
+    tool_name: Option<&str>,
+    payload: &Value,
+    started: std::time::Instant,
+) -> Result<ExitCode> {
+    let outputs = protocol::extract_output_texts(payload);
+    let source_path = Path::new("post-tool-output");
+    let mut hit: Option<(String, String)> = None;
+    for text in &outputs {
+        for f in scan::scan_text(source_path, text) {
+            if f.severity == scan::Severity::High
+                && (f.rule == "prompt-injection" || f.rule == "unicode-smuggling")
+            {
+                hit = Some((f.rule, f.message));
+                break;
+            }
+        }
+        if hit.is_some() {
+            break;
+        }
+    }
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let Some((rule_id, msg)) = hit else {
+        emit_allow(fmt);
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let reason = format!(
+        "indirect prompt injection detected in {} output ({rule_id}: {msg})",
+        tool_name.unwrap_or("tool")
+    );
+    let eval = Evaluation {
+        action: Action::Block,
+        rule: Some("post-tool-injection".to_string()),
+        reason: Some(reason.clone()),
+    };
+    let record = audit::Record {
+        ts: audit::now_unix(),
+        action: "block".to_string(),
+        mode: config.mode.as_str().to_string(),
+        source: Some("post-hook".to_string()),
+        agent: Some(agent.to_string()),
+        tool: tool_name.map(str::to_string),
+        latency_ms: Some(elapsed_ms),
+        rule: eval.rule.clone(),
+        reason: eval.reason.clone(),
+        command: Some(format!("post-tool:{}", tool_name.unwrap_or("output"))),
+    };
+    if let Err(err) = audit::append(&config.audit, &record) {
+        eprintln!("agent-gate: warning: failed to write audit log: {err:#}");
+    }
+    alerts::notify(
+        config.alerts.as_ref().and_then(|a| a.webhook.as_ref()),
+        "post-hook",
+        config.mode,
+        tool_name,
+        &eval,
+    );
+
+    if config.mode == Mode::Observe {
+        emit_allow(fmt);
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let full_reason = format!("agent-gate: blocked by rule post-tool-injection: {reason}");
+    match fmt {
+        Format::Claude => {
+            println!("{}", protocol::claude_post_tool_output(&full_reason));
+            Ok(ExitCode::SUCCESS)
+        }
+        Format::Cursor => {
+            println!("{}", protocol::cursor_output("deny", &full_reason));
+            Ok(ExitCode::SUCCESS)
+        }
+        Format::Gemini => {
+            println!("{}", protocol::gemini_output("deny", &full_reason));
+            Ok(ExitCode::SUCCESS)
+        }
+        Format::Generic | Format::Auto => {
+            eprintln!("{full_reason}");
+            Ok(ExitCode::from(2))
+        }
     }
 }
 
@@ -817,4 +951,35 @@ fn run_show_config(policy_path: &Path, json: bool) -> Result<ExitCode> {
         print!("{}", serde_yaml_ng::to_string(&config)?);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_audit_verify(policy_path: &Path, file_override: Option<PathBuf>) -> Result<ExitCode> {
+    let path = match file_override {
+        Some(f) => audit::resolve_path(&f),
+        None => {
+            let cfg = load_config(policy_path).unwrap_or_default();
+            audit::resolve_path(&cfg.audit.path)
+        }
+    };
+    let report = audit::verify_chain(&path)?;
+    if report.is_ok() {
+        println!(
+            "agent-gate audit-verify: OK ({} verified, {} legacy, {} total) — {}",
+            report.verified_lines,
+            report.legacy_lines,
+            report.total_lines,
+            path.display()
+        );
+        Ok(ExitCode::SUCCESS)
+    } else {
+        eprintln!(
+            "agent-gate audit-verify: FAILED ({} error(s)) — {}",
+            report.errors.len(),
+            path.display()
+        );
+        for err in &report.errors {
+            eprintln!("  - {err}");
+        }
+        Ok(ExitCode::from(1))
+    }
 }

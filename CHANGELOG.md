@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- **Machine-Wide Health Audit & Agent Bill of Materials (`src/doctor.rs`, `agent-gate doctor [--bom] [--json]`):**
+  - Verifies policy syntax/regex/lint, `observe` vs `enforce` mode, `self_protect`, OS lock status, IDE hook integrity (detecting missing hooks or broken binary paths), unwrapped MCP servers, `scan-installed` findings, and audit hash-chain integrity in one pass.
+  - `--bom` outputs an Agent Bill of Materials (AIBOM) inventory of detected agents, pre/post hook coverage, and MCP configs.
+- **Per-Repo Policy Inheritance (`extends:` in `src/config.rs`):**
+  - Project-local `./agent-gate.yaml` can inherit from `~/.config/agent-gate.yaml` (or relative base files); local rules evaluate before inherited rules, and circular `extends:` chains fail closed.
+- **Audit & Token Report Exporter (`src/report.rs`, `agent-gate report --format text|json|csv --window 1h|24h|7d|30d|all`):**
+  - Exports redacted guard decisions, token totals, and `[BG]` idle-burn summaries with zero external crates.
+- **`PostToolUse` / `AfterTool` Indirect Prompt-Injection Guard (`src/protocol.rs`, `src/main.rs`, `src/connectors.rs`):**
+  - Scans tool outputs (`Read`, `WebFetch`, `Bash`) for high-severity prompt injection and invisible Unicode smuggling, emitting native Claude/Gemini/Cursor deny/warning responses. `setup` now attaches both `PreToolUse` and `PostToolUse` (Claude) / `BeforeTool` and `AfterTool` (Gemini).
+- **Tamper-Evident SHA-256 Hash-Chained Audit Log (`src/audit.rs`, `agent-gate audit-verify`):**
+  - Pure-Rust FIPS 180-4 SHA-256 chain (`prev_hash` + `hash`) per entry; `audit-verify` detects modified, deleted, or injected audit lines while remaining backward-compatible with pre-v0.8.0 legacy entries.
+- **OWASP Red-Team Regression Suite (`tests/redteam.rs`):**
+  - End-to-end attack tests covering PostToolUse injection, Unicode smuggling, DNS/script/env exfiltration, self-protection tampering, `extends:`, `doctor --bom`, `report`, and `audit-verify` (also caught and fixed a regex boundary bug in `block-find-xargs-delete`).
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

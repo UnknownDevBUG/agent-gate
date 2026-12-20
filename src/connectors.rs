@@ -22,12 +22,25 @@ struct ConnectorSpec {
     detect_dir: PathBuf,
     config_path: PathBuf,
     event: String,
+    post_event: Option<String>,
+    post_matcher: Option<String>,
     style: HookStyle,
     matcher: Option<String>,
     /// Cursor requires `version: 1` and `failClosed: true`.
     cursor_schema: bool,
     /// Windsurf supports `name`, `enabled`, `show_output`.
     windsurf_schema: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectorAudit {
+    pub id: String,
+    pub name: String,
+    pub detected: bool,
+    pub hooked: bool,
+    pub post_hooked: bool,
+    pub binary_ok: bool,
+    pub config_path: PathBuf,
 }
 
 fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
@@ -38,6 +51,8 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             detect_dir: home.join(".claude"),
             config_path: home.join(".claude/settings.json"),
             event: "PreToolUse".to_string(),
+            post_event: Some("PostToolUse".to_string()),
+            post_matcher: Some("Read|WebFetch|Bash".to_string()),
             style: HookStyle::Nested,
             matcher: Some("Bash|Read|Write|Edit".to_string()),
             cursor_schema: false,
@@ -49,6 +64,8 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             detect_dir: home.join(".cursor"),
             config_path: home.join(".cursor/hooks.json"),
             event: "beforeShellExecution".to_string(),
+            post_event: None,
+            post_matcher: None,
             style: HookStyle::Flat,
             matcher: None,
             cursor_schema: true,
@@ -60,6 +77,8 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             detect_dir: home.join(".gemini"),
             config_path: home.join(".gemini/settings.json"),
             event: "BeforeTool".to_string(),
+            post_event: Some("AfterTool".to_string()),
+            post_matcher: Some(".*".to_string()),
             style: HookStyle::Nested,
             matcher: Some(".*".to_string()),
             cursor_schema: false,
@@ -71,6 +90,8 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             detect_dir: home.join(".codeium/windsurf"),
             config_path: home.join(".codeium/windsurf/hooks.json"),
             event: "pre_run_command".to_string(),
+            post_event: None,
+            post_matcher: None,
             style: HookStyle::Flat,
             matcher: None,
             cursor_schema: false,
@@ -93,6 +114,8 @@ fn all_specs(home: &Path, custom: &[CustomConnector]) -> Vec<ConnectorSpec> {
             detect_dir,
             config_path: cfg_path,
             event: c.event.clone(),
+            post_event: None,
+            post_matcher: None,
             style: c.style,
             matcher: c.matcher.clone(),
             cursor_schema: false,
@@ -121,6 +144,93 @@ fn filter_specs(specs: Vec<ConnectorSpec>, filter: &str) -> Result<Vec<Connector
         );
     }
     Ok(matched)
+}
+
+/// Inspect every built-in and custom connector for `agent-gate doctor` and `--bom`.
+pub fn audit_connectors(config: Option<&Config>) -> Vec<ConnectorAudit> {
+    let Some(home) = audit::home_dir() else {
+        return Vec::new();
+    };
+    let custom = config.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
+    all_specs(&home, custom)
+        .into_iter()
+        .map(|spec| {
+            let detected = spec.detect_dir.exists();
+            let parsed = if spec.config_path.exists() {
+                read_json_object(&spec.config_path).ok()
+            } else {
+                None
+            };
+            let hooked = parsed.as_ref().is_some_and(|root| has_hook(&spec, root));
+            let post_hooked = parsed
+                .as_ref()
+                .is_some_and(|root| has_post_hook(&spec, root));
+            let binary_ok = if !hooked {
+                true
+            } else {
+                parsed
+                    .as_ref()
+                    .map(|root| hook_binary_exists(&spec, root))
+                    .unwrap_or(false)
+            };
+            ConnectorAudit {
+                id: spec.id,
+                name: spec.display_name,
+                detected,
+                hooked,
+                post_hooked,
+                binary_ok,
+                config_path: spec.config_path,
+            }
+        })
+        .collect()
+}
+
+fn has_post_hook(spec: &ConnectorSpec, root: &Value) -> bool {
+    let Some(ev) = spec.post_event.as_deref() else {
+        return false;
+    };
+    root.get("hooks")
+        .and_then(|h| h.get(ev))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(is_agent_gate_entry))
+}
+
+fn hook_binary_exists(spec: &ConnectorSpec, root: &Value) -> bool {
+    let Some(arr) = root
+        .get("hooks")
+        .and_then(|h| h.get(&spec.event))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    for item in arr {
+        if let Some(cmd) = extract_hook_command(item) {
+            if !cmd.contains("agent-gate") {
+                continue;
+            }
+            let first = cmd.split_whitespace().next().unwrap_or("");
+            let trimmed = first.trim_matches('"').trim_matches('\'');
+            if trimmed == "agent-gate" {
+                return true;
+            }
+            if Path::new(trimmed).exists() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_hook_command(item: &Value) -> Option<&str> {
+    if let Some(s) = item.get("command").and_then(Value::as_str) {
+        return Some(s);
+    }
+    item.get("hooks")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|h| h.get("command"))
+        .and_then(Value::as_str)
 }
 
 pub fn default_policy_path() -> PathBuf {
@@ -592,7 +702,9 @@ fn has_hook(spec: &ConnectorSpec, root: &Value) -> bool {
 }
 
 fn install_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> bool {
-    if has_hook(spec, root) {
+    let need_pre = !has_hook(spec, root);
+    let need_post = spec.post_event.is_some() && !has_post_hook(spec, root);
+    if !need_pre && !need_post {
         return false;
     }
     let Some(obj) = root.as_object_mut() else {
@@ -609,51 +721,72 @@ fn install_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> bool {
     }
     let hooks_map = hooks.as_object_mut().expect("hooks is object");
 
-    let entry = if spec.cursor_schema {
-        json!({
-            "command": command,
-            "timeout": 60,
-            "failClosed": true
-        })
-    } else if spec.windsurf_schema {
-        json!({
-            "name": "agent-gate",
-            "command": command,
-            "enabled": true,
-            "show_output": true
-        })
-    } else {
-        match spec.style {
-            HookStyle::Flat => json!({ "command": command }),
-            HookStyle::Nested => json!({
-                "matcher": spec.matcher.as_deref().unwrap_or(".*"),
-                "hooks": [{ "type": "command", "command": command }]
-            }),
-        }
-    };
+    if need_pre {
+        let entry = if spec.cursor_schema {
+            json!({
+                "command": command,
+                "timeout": 60,
+                "failClosed": true
+            })
+        } else if spec.windsurf_schema {
+            json!({
+                "name": "agent-gate",
+                "command": command,
+                "enabled": true,
+                "show_output": true
+            })
+        } else {
+            match spec.style {
+                HookStyle::Flat => json!({ "command": command }),
+                HookStyle::Nested => json!({
+                    "matcher": spec.matcher.as_deref().unwrap_or(".*"),
+                    "hooks": [{ "type": "command", "command": command }]
+                }),
+            }
+        };
 
-    let list = hooks_map
-        .entry(spec.event.clone())
-        .or_insert_with(|| Value::Array(Vec::new()));
-    if !list.is_array() {
-        *list = Value::Array(Vec::new());
+        let list = hooks_map
+            .entry(spec.event.clone())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if !list.is_array() {
+            *list = Value::Array(Vec::new());
+        }
+        list.as_array_mut().expect("array").push(entry);
     }
-    list.as_array_mut().expect("array").push(entry);
+
+    if need_post {
+        if let Some(post_ev) = spec.post_event.as_ref() {
+            let post_entry = json!({
+                "matcher": spec.post_matcher.as_deref().unwrap_or(".*"),
+                "hooks": [{ "type": "command", "command": command }]
+            });
+            let list = hooks_map
+                .entry(post_ev.clone())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if !list.is_array() {
+                *list = Value::Array(Vec::new());
+            }
+            list.as_array_mut().expect("array").push(post_entry);
+        }
+    }
     true
 }
 
 fn remove_hook(spec: &ConnectorSpec, root: &mut Value) -> bool {
-    let Some(arr) = root
-        .get_mut("hooks")
-        .and_then(Value::as_object_mut)
-        .and_then(|h| h.get_mut(&spec.event))
-        .and_then(Value::as_array_mut)
-    else {
+    let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
         return false;
     };
-    let before = arr.len();
-    arr.retain(|item| !is_agent_gate_entry(item));
-    arr.len() != before
+    let mut changed = false;
+    for ev in std::iter::once(spec.event.as_str()).chain(spec.post_event.as_deref()) {
+        if let Some(arr) = hooks.get_mut(ev).and_then(Value::as_array_mut) {
+            let before = arr.len();
+            arr.retain(|item| !is_agent_gate_entry(item));
+            if arr.len() != before {
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

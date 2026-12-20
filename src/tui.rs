@@ -41,6 +41,8 @@ const RSS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 const DAYS_STEPS: [u32; 6] = [0, 3, 7, 14, 30, 90];
 const MB_STEPS: [u32; 6] = [0, 5, 10, 20, 50, 100];
 const IDLE_STEPS: [u32; 6] = [0, 2, 5, 10, 15, 30];
+const REPEAT_STEPS: [u32; 6] = [0, 3, 5, 10, 20, 50];
+const TOKEN_CAP_STEPS: [u64; 6] = [0, 100_000, 500_000, 1_000_000, 5_000_000, 20_000_000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -342,24 +344,46 @@ impl AppState {
                 };
             }
             1 => self.config.self_protect = !self.config.self_protect,
-            2 => {
+            2 => self.config.workspace_only = !self.config.workspace_only,
+            3 => {
+                self.config.circuit_breaker.max_repeats = cycle_u32(
+                    self.config.circuit_breaker.max_repeats,
+                    &REPEAT_STEPS,
+                    forward,
+                );
+            }
+            4 => {
                 self.config.audit.max_days =
                     cycle_u32(self.config.audit.max_days, &DAYS_STEPS, forward);
             }
-            3 => {
+            5 => {
                 self.config.audit.max_mb = cycle_u32(self.config.audit.max_mb, &MB_STEPS, forward);
             }
-            4 => {
+            6 => {
                 self.config.traffic.max_days =
                     cycle_u32(self.config.traffic.max_days, &DAYS_STEPS, forward);
             }
-            5 => {
+            7 => {
                 self.config.traffic.max_mb =
                     cycle_u32(self.config.traffic.max_mb, &MB_STEPS, forward);
             }
-            6 => {
+            8 => {
                 self.config.traffic.idle_mins =
                     cycle_u32(self.config.traffic.idle_mins, &IDLE_STEPS, forward);
+            }
+            9 => {
+                self.config.traffic.hourly_token_limit = cycle_u64(
+                    self.config.traffic.hourly_token_limit,
+                    &TOKEN_CAP_STEPS,
+                    forward,
+                );
+            }
+            10 => {
+                self.config.traffic.daily_token_limit = cycle_u64(
+                    self.config.traffic.daily_token_limit,
+                    &TOKEN_CAP_STEPS,
+                    forward,
+                );
             }
             _ => return,
         }
@@ -389,6 +413,21 @@ impl AppState {
 }
 
 fn cycle_u32(current: u32, steps: &[u32], forward: bool) -> u32 {
+    let pos = steps
+        .iter()
+        .position(|&v| v == current)
+        .unwrap_or_else(|| steps.iter().position(|&v| v > current).unwrap_or(0));
+    let next = if forward {
+        (pos + 1) % steps.len()
+    } else if pos == 0 {
+        steps.len() - 1
+    } else {
+        pos - 1
+    };
+    steps[next]
+}
+
+fn cycle_u64(current: u64, steps: &[u64], forward: bool) -> u64 {
     let pos = steps
         .iter()
         .position(|&v| v == current)

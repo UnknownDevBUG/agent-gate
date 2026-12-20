@@ -10,14 +10,18 @@ use crate::audit;
 use crate::traffic::{self, TrafficRecord};
 use crate::tui::{agent_style, AppState, Tab, TokenWindow};
 
-pub const SETTING_LABELS: [&str; 7] = [
+pub const SETTING_LABELS: [&str; 11] = [
     "mode",
     "self_protect",
+    "workspace_only",
+    "circuit.max_repeats",
     "audit.max_days",
     "audit.max_mb",
     "traffic.max_days",
     "traffic.max_mb",
     "traffic.idle_mins",
+    "traffic.hourly_cap",
+    "traffic.daily_cap",
 ];
 
 pub fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &AppState) {
@@ -379,6 +383,13 @@ pub fn draw_settings_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         chunks[0],
     );
 
+    let fmt_cap = |v: u64| {
+        if v == 0 {
+            "unlimited".to_string()
+        } else {
+            format!("{} tok", traffic::format_tokens(v))
+        }
+    };
     let values = [
         (
             app.config.mode.as_str().to_string(),
@@ -387,6 +398,17 @@ pub fn draw_settings_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         (
             app.config.self_protect.to_string(),
             "block AI attempts to unhook, unlock, or edit policy",
+        ),
+        (
+            app.config.workspace_only.to_string(),
+            "block Write/Edit targeting files outside current workspace",
+        ),
+        (
+            format!(
+                "{} / {}s",
+                app.config.circuit_breaker.max_repeats, app.config.circuit_breaker.window_secs
+            ),
+            "stop runaway command loops repeating N times (0 = off)",
         ),
         (
             format!("{} days", app.config.audit.max_days),
@@ -407,6 +429,14 @@ pub fn draw_settings_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         (
             format!("{} mins", app.config.traffic.idle_mins),
             "flag outbound API calls as [BG] after N idle mins (0 = off)",
+        ),
+        (
+            fmt_cap(app.config.traffic.hourly_token_limit),
+            "hard 1h token cap for proxy -> HTTP 429 when hit (0 = off)",
+        ),
+        (
+            fmt_cap(app.config.traffic.daily_token_limit),
+            "hard 24h token cap for proxy -> HTTP 429 when hit (0 = off)",
         ),
     ];
 

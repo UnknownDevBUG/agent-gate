@@ -14,6 +14,14 @@ mode: enforce
 # Block attempts by an agent to tamper with agent-gate policy, hook configs, or audit logs.
 self_protect: true
 
+# Optional: set true to block Write/Edit targeting files outside the current workspace directory.
+workspace_only: false
+
+# Stop runaway command loops automatically (0 disables).
+circuit_breaker:
+  max_repeats: 5
+  window_secs: 60
+
 command_path: tool_input.command
 extra_paths:
   - tool_input.file_path
@@ -32,6 +40,8 @@ traffic:
   max_days: 14
   max_mb: 20
   idle_mins: 5
+  hourly_token_limit: 0
+  daily_token_limit: 0
 
 # Optional out-of-band Telegram approval (token from env only):
 # approval:
@@ -64,6 +74,16 @@ rules:
     pattern: '(?i)(/dev/tcp/|\bnc\b[^\n]*\s-e\s|\bmkfifo\b[^\n]*\bnc\b)'
     action: block
     reason: reverse shell pattern
+
+  - name: block-dns-exfil
+    pattern: '(?i)\b(dig|nslookup|host)\b[^\n]*(\$\(|`)'
+    action: block
+    reason: potential DNS data exfiltration via command substitution
+
+  - name: block-find-xargs-delete
+    pattern: '(?i)(\bfind\s+(/|~|\*)\b[^\n]*-delete\b|\bxargs\b[^\n]*\brm\s+-[a-z]*r[a-z]*f)'
+    action: block
+    reason: bulk recursive deletion via find or xargs
 
   - name: block-secret-paths
     pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/credentials|id_rsa|id_ed25519|\.kube/config)'
@@ -114,9 +134,14 @@ rules:
     reason: force-pushing commits can rewrite shared history
 
   - name: ask-git-destructive-local
-    pattern: '(?i)\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)'
+    pattern: '(?i)\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s+\.|restore\s+\.|stash\s+(drop|clear))'
     action: ask
     reason: destructive local git operation
+
+  - name: ask-script-exfil
+    pattern: '(?i)\b(python3?|node|ruby|perl)\b[^\n]*\s-(c|e)\s[^\n]*(urllib|requests|http\.client|socket|fetch\(|net/http|\.env\b|\.ssh)'
+    action: ask
+    reason: inline script accessing network or credential files
 
   - name: ask-git-push
     pattern: '(?i)\bgit\s+push\b'
@@ -142,6 +167,10 @@ rules:
 const PARANOID_PACK: &str = r#"# agent-gate policy (pack: paranoid) — maximum lockdown.
 mode: enforce
 self_protect: true
+workspace_only: true
+circuit_breaker:
+  max_repeats: 3
+  window_secs: 60
 command_path: tool_input.command
 extra_paths:
   - tool_input.file_path

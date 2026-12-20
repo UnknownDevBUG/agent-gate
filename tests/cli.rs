@@ -798,3 +798,98 @@ fn universal_identity_detects_local_model_and_strict_blocks_env_read() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn workspace_jail_circuit_breaker_and_sandbox_dry_run_work() {
+    let dir = temp_dir("v07-hardening");
+    let audit_file = dir.join("audit.jsonl");
+    let pol = dir.join("policy.yaml");
+    fs::write(
+        &pol,
+        format!(
+            "mode: enforce\nself_protect: true\nworkspace_only: true\ncircuit_breaker:\n  max_repeats: 3\n  window_secs: 60\naudit:\n  path: {}\nrules: []\n",
+            audit_file.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    // 1. Workspace jail blocks Write outside cwd (including ../ traversal) and allows inside cwd.
+    let mut outside = Command::new(bin())
+        .current_dir(&dir)
+        .args(["--policy", pol.to_str().unwrap(), "hook"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    outside
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Write","tool_input":{"file_path":"../../etc/pwned"}}"#)
+        .unwrap();
+    let res = outside.wait_with_output().unwrap();
+    assert_eq!(res.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&res.stderr).contains("workspace-jail"));
+
+    let mut inside = Command::new(bin())
+        .current_dir(&dir)
+        .args(["--policy", pol.to_str().unwrap(), "hook"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    inside
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Write","tool_input":{"file_path":"./ok.txt"}}"#)
+        .unwrap();
+    let res = inside.wait_with_output().unwrap();
+    assert_eq!(res.status.code(), Some(0));
+
+    // 2. Circuit breaker trips on the 4th identical command within 60s (max_repeats: 3).
+    for _ in 0..3 {
+        let out = hook(&pol, r#"{"tool_input":{"command":"echo looping"}}"#);
+        assert_eq!(out.status.code(), Some(0));
+    }
+    let tripped = hook(&pol, r#"{"tool_input":{"command":"echo looping"}}"#);
+    assert_eq!(tripped.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&tripped.stderr).contains("circuit-breaker"),
+        "stderr: {}",
+        String::from_utf8_lossy(&tripped.stderr)
+    );
+
+    // 3. Sandbox --dry-run prints the OS sandbox specification cleanly on macOS/Linux.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let sb = Command::new(bin())
+            .current_dir(&dir)
+            .args([
+                "--policy",
+                pol.to_str().unwrap(),
+                "sandbox",
+                "--no-net",
+                "--dry-run",
+                "--",
+                "echo",
+                "hi",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            sb.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&sb.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&sb.stdout);
+        assert!(
+            stdout.contains(".ssh") || stdout.contains("--unshare-net"),
+            "stdout: {stdout}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

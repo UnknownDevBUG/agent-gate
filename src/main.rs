@@ -11,6 +11,7 @@ mod packs;
 mod policy;
 mod protocol;
 mod proxy;
+mod sandbox;
 mod scan;
 mod shell;
 mod traffic;
@@ -213,6 +214,23 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
+    /// Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap)
+    Sandbox {
+        /// Cut outbound network access (allows localhost only on macOS, unshared net on Linux)
+        #[arg(long)]
+        no_net: bool,
+        /// Print the generated sandbox profile/command without executing
+        #[arg(long)]
+        dry_run: bool,
+        /// Agent command to execute inside the sandbox, e.g. `-- claude` or `-- python3 ...`
+        #[arg(
+            trailing_var_arg = true,
+            required = true,
+            allow_hyphen_values = true,
+            value_name = "CMD"
+        )]
+        command: Vec<String>,
+    },
     /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings)
     Tui {
         /// Initial tab: guard, tokens, or settings
@@ -343,6 +361,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Sandbox {
+            no_net,
+            dry_run,
+            command,
+        } => sandbox::run(
+            &policy_path,
+            &sandbox::SandboxOptions { no_net, dry_run },
+            &command,
+        ),
         Command::Tui { tab } => run_tui(&policy_path, &tab),
     }
 }
@@ -383,10 +410,23 @@ fn evaluate_targets(
         candidates.push(target.clone());
         candidates.extend(ast::expand(target));
     }
+    let audit_path = audit::resolve_path(&config.audit.path);
     if config.self_protect {
-        let audit_path = audit::resolve_path(&config.audit.path);
         if let Some(ev) =
             policy::check_self_protect(&candidates, tool_name, policy_path, &audit_path)
+        {
+            return ev;
+        }
+    }
+    if config.workspace_only {
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Some(ev) = policy::check_workspace_jail(&candidates, tool_name, &cwd) {
+                return ev;
+            }
+        }
+    }
+    if let Some(first) = targets.first() {
+        if let Some(ev) = policy::check_circuit_breaker(first, &audit_path, &config.circuit_breaker)
         {
             return ev;
         }

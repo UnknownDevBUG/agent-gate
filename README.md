@@ -111,11 +111,12 @@ agent-gate status                   # inspect hooked agents, discovered MCP conf
 agent-gate mode enforce             # switch from observe to enforce when ready
 ```
 
-For **any** CLI agent (even one with no hooks and no MCP):
+For **any** CLI agent (even one with no hooks and no MCP), or with a **Kernel OS sandbox** (macOS `sandbox-exec` / Linux `bwrap`):
 
 ```sh
 eval "$(agent-gate env)" && ag <any-ai-agent>
-# or directly: agent-gate run -- <any-ai-agent>
+agent-gate sandbox -- <any-ai-agent>            # Kernel blocks ~/.ssh, ~/.aws, writes outside $PWD
+agent-gate sandbox --no-net -- <any-ai-agent>   # offline mode (localhost only)
 ```
 
 Or build from source (Rust 1.75+):
@@ -192,6 +193,10 @@ for indirect prompt injection and invisible Unicode smuggling (blocked in `enfor
 ```yaml
 mode: enforce            # or observe: log decisions, never block
 self_protect: true       # block tampering with policy, hook configs, or audit log
+workspace_only: false    # set true to block Write/Edit outside current working directory
+circuit_breaker:         # stop runaway loops repeating identical commands (0 = off)
+  max_repeats: 5
+  window_secs: 60
 command_path: tool_input.command
 extra_paths:             # optional fallbacks when command_path is absent
   - tool_input.file_path
@@ -207,6 +212,8 @@ traffic:                 # optional background traffic & token monitor (`agent-g
   max_days: 14
   max_mb: 20
   idle_mins: 5           # flag outbound API calls as [BG] after N idle minutes
+  hourly_token_limit: 0  # hard 1h cap for `proxy` -> HTTP 429 when hit (0 = unlimited)
+  daily_token_limit: 0   # hard 24h cap for `proxy` -> HTTP 429 when hit (0 = unlimited)
 
 approval:                # optional, see below
   timeout_secs: 60
@@ -262,6 +269,7 @@ entries atomically by age (`max_days`) and size cap (`max_mb`, keeping newest li
 | `logs [--limit N] [--file F] [--action A] [--json]` | recent entries as `UTC-time action [rule] command` |
 | `show-config [--json]` | effective policy as YAML (or JSON) |
 | `mcp-proxy -- <cmd>` | MCP stdio proxy: gates `tools/call`, detects `tools/list` rug pulls, blocks indirect prompt injection in tool outputs |
+| `sandbox [--no-net] [--dry-run] -- <cmd>` | run any agent inside an OS-level sandbox (macOS `sandbox-exec` / Linux `bwrap`) blocking credential reads and writes outside `$PWD` |
 | `wrap` / `run -- <agent>` | run any AI agent or local CLI with `SHELL` pointing at the shim and `AGENT_GATE_AGENT` set to its real name |
 | `shell` | the shim: checks `-c`, then execs the real shell |
 | `tui [--tab guard\|tokens\|settings]` | Live Monitor (Guard events, Tokens & Traffic inspector, Settings, and `?` About) |

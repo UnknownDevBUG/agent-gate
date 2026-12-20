@@ -163,6 +163,17 @@ pub fn handle_connection(
         resolve_upstream(&raw_path, opts.upstream.as_deref());
     let target_url = format!("{}{}", upstream_base.trim_end_matches('/'), forwarded_path);
 
+    if let Some(reason) = check_token_budget(traffic_cfg, audit::now_unix()) {
+        let body = serde_json::json!({
+            "error": {
+                "type": "rate_limit_error",
+                "message": format!("agent-gate: {reason}")
+            }
+        })
+        .to_string();
+        return write_json(&mut client, 429, "Too Many Requests", &body);
+    }
+
     let req_model = extract_model_from_bytes(&req_body);
     let agent_label = detect_proxy_agent(
         &headers,
@@ -320,6 +331,38 @@ fn write_simple(stream: &mut TcpStream, status: u16, text: &str, body: &str) -> 
     )?;
     stream.flush()?;
     Ok(())
+}
+
+fn write_json(stream: &mut TcpStream, status: u16, text: &str, body: &str) -> Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status} {text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// Enforce optional hourly/daily token ceilings before forwarding an API call upstream.
+pub fn check_token_budget(cfg: &TrafficConfig, now: u64) -> Option<String> {
+    if cfg.hourly_token_limit == 0 && cfg.daily_token_limit == 0 {
+        return None;
+    }
+    let records = traffic::load_jsonl(&audit::resolve_path(&cfg.path));
+    let w = traffic::summarize_windows(&records, now);
+    if cfg.hourly_token_limit > 0 && w.tokens_1h >= cfg.hourly_token_limit {
+        return Some(format!(
+            "hourly token budget exceeded ({} / {} tokens in last 1h)",
+            w.tokens_1h, cfg.hourly_token_limit
+        ));
+    }
+    if cfg.daily_token_limit > 0 && w.tokens_24h >= cfg.daily_token_limit {
+        return Some(format!(
+            "daily token budget exceeded ({} / {} tokens in last 24h)",
+            w.tokens_24h, cfg.daily_token_limit
+        ));
+    }
+    None
 }
 
 /// Resolve `(provider, upstream_base, forwarded_path)` from path prefix or API path convention.
@@ -650,6 +693,8 @@ mod tests {
             max_days: 14,
             max_mb: 20,
             idle_mins: 5,
+            hourly_token_limit: 0,
+            daily_token_limit: 0,
         };
         let opts = ProxyOptions {
             host: "127.0.0.1".to_string(),
@@ -697,5 +742,49 @@ mod tests {
         assert!(!raw_log.contains("private secret prompt"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn token_budget_stops_spending_when_hourly_or_daily_limit_reached() {
+        let path = std::env::temp_dir().join(format!(
+            "agent-gate-budget-{}-{}.jsonl",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        let now = audit::now_unix();
+        let rec = TrafficRecord {
+            ts: now - 30,
+            source: "proxy".to_string(),
+            agent: "cursor".to_string(),
+            provider: "openai".to_string(),
+            model: "gpt-4.1".to_string(),
+            endpoint: "/v1/chat/completions".to_string(),
+            status: 200,
+            input_tokens: 4_000,
+            output_tokens: 1_500,
+            cache_tokens: 0,
+            latency_ms: 200,
+            bytes: 1000,
+            background: false,
+        };
+        let cfg = TrafficConfig {
+            path: path.clone(),
+            max_days: 14,
+            max_mb: 20,
+            idle_mins: 5,
+            hourly_token_limit: 5_000,
+            daily_token_limit: 0,
+        };
+        traffic::append(&cfg, &rec).unwrap();
+        let hit = check_token_budget(&cfg, now);
+        assert!(hit.is_some());
+        assert!(hit.unwrap().contains("hourly token budget exceeded"));
+
+        let unlimited = TrafficConfig {
+            hourly_token_limit: 0,
+            ..cfg
+        };
+        assert!(check_token_budget(&unlimited, now).is_none());
+        let _ = std::fs::remove_file(&path);
     }
 }

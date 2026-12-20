@@ -1,0 +1,285 @@
+//! OS-level Kernel sandbox runner (`agent-gate sandbox -- <agent>`).
+//!
+//! Enforces a real OS boundary even if an agent bypasses hooks or runs `python3 -c` / `/bin/sh`:
+//! - macOS: uses built-in `/usr/bin/sandbox-exec` (Seatbelt) — zero Docker, zero sudo.
+//! - Linux: uses `bwrap` (Bubblewrap) when available.
+//!
+//! Blocks reads of sensitive user credential dirs (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
+//! `~/.config/gh`, `~/.netrc`), restricts writes to the current workspace + temp/cache paths,
+//! prevents tampering with `agent-gate.yaml`, and supports `--no-net` for offline isolation.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::process::Command as ProcessCommand;
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+
+use crate::audit;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::shell;
+
+const DENIED_HOME_REL_PATHS: [&str; 6] =
+    [".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".netrc"];
+
+#[derive(Debug, Clone)]
+pub struct SandboxOptions {
+    pub no_net: bool,
+    pub dry_run: bool,
+}
+
+pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Result<ExitCode> {
+    if command.is_empty() {
+        bail!("sandbox requires a command to execute, e.g. `agent-gate sandbox -- claude`");
+    }
+    let cwd = std::env::current_dir().context("cannot determine current working directory")?;
+    let home = audit::home_dir().unwrap_or_else(|| cwd.clone());
+    let policy_abs = if policy_path.exists() {
+        fs::canonicalize(policy_path).unwrap_or_else(|_| policy_path.to_path_buf())
+    } else {
+        policy_path.to_path_buf()
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        let profile = build_macos_seatbelt_profile(&cwd, &home, &policy_abs, opts.no_net);
+        if opts.dry_run {
+            println!("{profile}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        run_macos_seatbelt(&profile, &policy_abs, command)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let args = build_linux_bwrap_args(&cwd, &home, &policy_abs, opts.no_net, command);
+        if opts.dry_run {
+            println!("bwrap {}", args.join(" "));
+            return Ok(ExitCode::SUCCESS);
+        }
+        run_linux_bwrap(&args, &policy_abs, command)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (cwd, home, policy_abs, opts);
+        bail!("OS sandbox is currently supported on macOS (sandbox-exec) and Linux (bwrap)")
+    }
+}
+
+/// Build a macOS Seatbelt (SBPL) profile enforcing credential read isolation,
+/// workspace-bounded writes, policy tamper protection, and optional `--no-net`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn build_macos_seatbelt_profile(
+    cwd: &Path,
+    home: &Path,
+    policy_path: &Path,
+    no_net: bool,
+) -> String {
+    let cwd_real = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let home_real = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let policy_real = fs::canonicalize(policy_path).unwrap_or_else(|_| policy_path.to_path_buf());
+
+    let mut lines = vec![
+        "(version 1)".to_string(),
+        "(allow default)".to_string(),
+        ";; Deny kernel-level reads to sensitive user credential directories.".to_string(),
+    ];
+    for rel in DENIED_HOME_REL_PATHS {
+        let p = home_real.join(rel);
+        lines.push(format!(
+            "(deny file-read* (subpath \"{}\"))",
+            sbpl_escape(&p)
+        ));
+        lines.push(format!(
+            "(deny file-read* (literal \"{}\"))",
+            sbpl_escape(&p)
+        ));
+    }
+
+    lines.push(
+        ";; Restrict filesystem writes to workspace, temp, and agent runtime state.".to_string(),
+    );
+    lines.push("(deny file-write*)".to_string());
+    for allow_dir in [
+        cwd_real.clone(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/private/tmp"),
+        PathBuf::from("/private/var/folders"),
+        PathBuf::from("/dev"),
+        home_real.join(".local/share/agent-gate"),
+        home_real.join(".cache"),
+    ] {
+        lines.push(format!(
+            "(allow file-write* (subpath \"{}\"))",
+            sbpl_escape(&allow_dir)
+        ));
+    }
+    if let Ok(tmpdir) = std::env::var("TMPDIR") {
+        let p = PathBuf::from(tmpdir);
+        let real = fs::canonicalize(&p).unwrap_or(p);
+        lines.push(format!(
+            "(allow file-write* (subpath \"{}\"))",
+            sbpl_escape(&real)
+        ));
+    }
+
+    // Explicitly deny writing the active policy file even if it sits inside `$PWD`.
+    lines.push(";; Prevent modifying active policy file inside sandbox.".to_string());
+    lines.push(format!(
+        "(deny file-write* (literal \"{}\"))",
+        sbpl_escape(&policy_real)
+    ));
+
+    if no_net {
+        lines.push(";; Offline mode: block outbound network connections.".to_string());
+        lines.push("(deny network-outbound)".to_string());
+        lines.push("(allow network-outbound (local ip \"localhost:*\"))".to_string());
+    }
+
+    lines.join("\n") + "\n"
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn sbpl_escape(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// Build `bwrap` (Bubblewrap) arguments for Linux OS-level sandboxing.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn build_linux_bwrap_args(
+    cwd: &Path,
+    home: &Path,
+    policy_path: &Path,
+    no_net: bool,
+    command: &[String],
+) -> Vec<String> {
+    let mut args = vec![
+        "--die-with-parent".to_string(),
+        "--ro-bind".to_string(),
+        "/".to_string(),
+        "/".to_string(),
+        "--dev".to_string(),
+        "/dev".to_string(),
+        "--proc".to_string(),
+        "/proc".to_string(),
+        "--tmpfs".to_string(),
+        "/tmp".to_string(),
+        "--bind".to_string(),
+        cwd.to_string_lossy().into_owned(),
+        cwd.to_string_lossy().into_owned(),
+    ];
+    let audit_dir = home.join(".local/share/agent-gate");
+    if audit_dir.exists() {
+        let s = audit_dir.to_string_lossy().into_owned();
+        args.extend(["--bind".to_string(), s.clone(), s]);
+    }
+    for rel in DENIED_HOME_REL_PATHS {
+        let p = home.join(rel);
+        if p.is_dir() {
+            args.extend(["--tmpfs".to_string(), p.to_string_lossy().into_owned()]);
+        } else if p.exists() {
+            args.extend([
+                "--ro-bind".to_string(),
+                "/dev/null".to_string(),
+                p.to_string_lossy().into_owned(),
+            ]);
+        }
+    }
+    if policy_path.exists() {
+        let p = policy_path.to_string_lossy().into_owned();
+        args.extend(["--ro-bind".to_string(), p.clone(), p]);
+    }
+    if no_net {
+        args.push("--unshare-net".to_string());
+    }
+    args.push("--".to_string());
+    args.extend(command.iter().cloned());
+    args
+}
+
+#[cfg(target_os = "macos")]
+fn run_macos_seatbelt(profile: &str, policy_abs: &Path, command: &[String]) -> Result<ExitCode> {
+    let wrapped_agent = std::env::var("AGENT_GATE_AGENT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| shell::wrapped_agent_name(&command[0]));
+    let status = ProcessCommand::new("/usr/bin/sandbox-exec")
+        .arg("-p")
+        .arg(profile)
+        .args(command)
+        .env("AGENT_GATE_POLICY", policy_abs)
+        .env("AGENT_GATE_AGENT", &wrapped_agent)
+        .env("AGENT_GATE_SANDBOX", "1")
+        .status()
+        .with_context(|| format!("cannot launch /usr/bin/sandbox-exec for {}", command[0]))?;
+    Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux_bwrap(args: &[String], policy_abs: &Path, command: &[String]) -> Result<ExitCode> {
+    let wrapped_agent = std::env::var("AGENT_GATE_AGENT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| shell::wrapped_agent_name(&command[0]));
+    let status = ProcessCommand::new("bwrap")
+        .args(args)
+        .env("AGENT_GATE_POLICY", policy_abs)
+        .env("AGENT_GATE_AGENT", &wrapped_agent)
+        .env("AGENT_GATE_SANDBOX", "1")
+        .status()
+        .context("cannot launch `bwrap` (install bubblewrap, e.g. `apt install bubblewrap`)")?;
+    Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seatbelt_profile_denies_secrets_and_policy_writes() {
+        let profile = build_macos_seatbelt_profile(
+            Path::new("/tmp/work"),
+            Path::new("/Users/dev"),
+            Path::new("/tmp/work/agent-gate.yaml"),
+            true,
+        );
+        assert!(profile.contains("(deny file-read* (subpath \"/Users/dev/.ssh\"))"));
+        assert!(profile.contains("(deny file-read* (subpath \"/Users/dev/.aws\"))"));
+        assert!(profile.contains("(deny file-write*)"));
+        assert!(profile.contains("agent-gate.yaml"));
+        assert!(profile.contains("(deny network-outbound)"));
+    }
+
+    #[test]
+    fn linux_bwrap_args_mask_secrets_and_support_no_net() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-bwrap-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        let ssh = dir.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        let pol = dir.join("agent-gate.yaml");
+        fs::write(&pol, "mode: enforce\n").unwrap();
+
+        let args = build_linux_bwrap_args(
+            &dir,
+            &dir,
+            &pol,
+            true,
+            &[
+                "python3".to_string(),
+                "-c".to_string(),
+                "print(1)".to_string(),
+            ],
+        );
+        assert!(args.contains(&"--unshare-net".to_string()));
+        assert!(args.contains(&"--ro-bind".to_string()));
+        assert!(args.contains(&ssh.to_string_lossy().into_owned()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -104,7 +104,7 @@ impl Default for AuditConfig {
     }
 }
 
-/// Retention and idle-burn detection settings for `agent-gate proxy` and Token Inspector.
+/// Retention, idle-burn detection, and optional token budget limits.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct TrafficConfig {
@@ -113,6 +113,10 @@ pub struct TrafficConfig {
     pub max_mb: u32,
     /// Minutes of user/guard inactivity before an outbound API call is tagged `[BG]`.
     pub idle_mins: u32,
+    /// Hard hourly token ceiling for `agent-gate proxy` (`0` disables limit).
+    pub hourly_token_limit: u64,
+    /// Hard 24-hour token ceiling for `agent-gate proxy` (`0` disables limit).
+    pub daily_token_limit: u64,
 }
 
 impl Default for TrafficConfig {
@@ -122,6 +126,26 @@ impl Default for TrafficConfig {
             max_days: 14,
             max_mb: 20,
             idle_mins: 5,
+            hourly_token_limit: 0,
+            daily_token_limit: 0,
+        }
+    }
+}
+
+/// Loop circuit breaker: stops runaway agents repeating identical commands.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CircuitBreakerConfig {
+    /// Block when the same command repeats >= `max_repeats` times within `window_secs` (`0` = off).
+    pub max_repeats: u32,
+    pub window_secs: u64,
+}
+
+impl Default for CircuitBreakerConfig {
+    fn default() -> Self {
+        Self {
+            max_repeats: 5,
+            window_secs: 60,
         }
     }
 }
@@ -133,6 +157,11 @@ pub struct Config {
     /// Block agent attempts to tamper with agent-gate policy, hook configs, or audit logs.
     #[serde(default = "default_self_protect")]
     pub self_protect: bool,
+    /// When true, block Write/Edit tools targeting paths outside the current working directory.
+    #[serde(default)]
+    pub workspace_only: bool,
+    #[serde(default)]
+    pub circuit_breaker: CircuitBreakerConfig,
     #[serde(default)]
     pub format: Format,
     #[serde(default = "default_command_path")]
@@ -274,6 +303,8 @@ impl Default for Config {
         Self {
             mode: Mode::Enforce,
             self_protect: default_self_protect(),
+            workspace_only: false,
+            circuit_breaker: CircuitBreakerConfig::default(),
             format: Format::Auto,
             command_path: default_command_path(),
             extra_paths: Vec::new(),
@@ -317,6 +348,23 @@ pub fn save_runtime_settings(path: &Path, config: &Config) -> Result<()> {
             "self_protect",
             serde_yaml_ng::Value::Bool(config.self_protect),
         );
+        set_map(
+            root,
+            "workspace_only",
+            serde_yaml_ng::Value::Bool(config.workspace_only),
+        );
+
+        let cb = ensure_submap(root, "circuit_breaker");
+        set_map(
+            cb,
+            "max_repeats",
+            serde_yaml_ng::Value::from(config.circuit_breaker.max_repeats),
+        );
+        set_map(
+            cb,
+            "window_secs",
+            serde_yaml_ng::Value::from(config.circuit_breaker.window_secs),
+        );
 
         let audit = ensure_submap(root, "audit");
         set_map(
@@ -355,6 +403,16 @@ pub fn save_runtime_settings(path: &Path, config: &Config) -> Result<()> {
             traffic,
             "idle_mins",
             serde_yaml_ng::Value::from(config.traffic.idle_mins),
+        );
+        set_map(
+            traffic,
+            "hourly_token_limit",
+            serde_yaml_ng::Value::from(config.traffic.hourly_token_limit),
+        );
+        set_map(
+            traffic,
+            "daily_token_limit",
+            serde_yaml_ng::Value::from(config.traffic.daily_token_limit),
         );
     }
     let rendered = serde_yaml_ng::to_string(&doc)?;

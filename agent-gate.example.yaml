@@ -8,6 +8,14 @@ mode: enforce
 # Block agent attempts to tamper with agent-gate policy, hook configs, or audit logs.
 self_protect: true
 
+# Set true to block Write/Edit tools targeting paths outside the current workspace directory.
+workspace_only: false
+
+# Stop runaway agent loops when identical commands repeat within a window (0 = off).
+circuit_breaker:
+  max_repeats: 5
+  window_secs: 60
+
 # Dot path to the primary command inside the hook JSON payload.
 # Claude Code / Codex / Cursor PreToolUse shell events use tool_input.command.
 command_path: tool_input.command
@@ -45,6 +53,8 @@ traffic:
   max_days: 14
   max_mb: 20
   idle_mins: 5
+  hourly_token_limit: 0      # hard 1h token cap for `proxy` (0 = unlimited)
+  daily_token_limit: 0       # hard 24h token cap for `proxy` (0 = unlimited)
 
 # Out-of-band approval for `ask` rules (optional).
 # Without this block, `ask` = block (fail closed).

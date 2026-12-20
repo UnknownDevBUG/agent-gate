@@ -49,7 +49,8 @@ cargo test --features ast
 | `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
 | `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
 | `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
-| `src/proxy.rs` | opt-in loopback reverse proxy (`agent-gate proxy`) for metadata & token logging |
+| `src/proxy.rs` | opt-in loopback reverse proxy (`agent-gate proxy`) with token budget caps |
+| `src/sandbox.rs` | OS-level sandbox runner (macOS Seatbelt / Linux `bwrap`) |
 | `src/shell.rs` | `wrap` and `shell` shim |
 | `src/ast.rs` | shell AST expansion (`ast` feature) |
 | `src/approval.rs` | Telegram approval, fails closed |

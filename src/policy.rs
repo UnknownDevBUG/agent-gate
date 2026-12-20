@@ -1,11 +1,13 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use regex::Regex;
+use serde_json::Value;
 
-use crate::config::{Action, Rule};
+use crate::audit;
+use crate::config::{Action, CircuitBreakerConfig, Rule};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evaluation {
@@ -167,6 +169,103 @@ pub fn check_self_protect(
                 ),
             });
         }
+    }
+    None
+}
+
+/// When `workspace_only: true`, block write/edit tools targeting files outside `cwd`.
+pub fn check_workspace_jail(
+    candidates: &[String],
+    tool_name: Option<&str>,
+    cwd: &Path,
+) -> Option<Evaluation> {
+    let is_write_tool = tool_name.is_some_and(|t| {
+        matches!(
+            t.to_ascii_lowercase().as_str(),
+            "write" | "edit" | "multiedit" | "notebookedit" | "write_file" | "edit_file"
+        )
+    });
+    if !is_write_tool {
+        return None;
+    }
+    let root = normalize_lexical(&std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
+    for candidate in candidates {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() || trimmed.contains('\n') {
+            continue;
+        }
+        // Only treat path-like values as file targets (skip raw file content strings).
+        let looks_like_path = trimmed.starts_with('/')
+            || trimmed.starts_with("~/")
+            || trimmed.starts_with("./")
+            || trimmed.starts_with("../");
+        if !looks_like_path {
+            continue;
+        }
+        let expanded = audit::resolve_path(Path::new(trimmed));
+        let abs = if expanded.is_absolute() {
+            expanded
+        } else {
+            root.join(expanded)
+        };
+        let norm = normalize_lexical(&abs);
+        if !norm.starts_with(&root) {
+            return Some(Evaluation {
+                action: Action::Block,
+                rule: Some("workspace-jail".to_string()),
+                reason: Some(format!(
+                    "write target '{}' is outside workspace '{}'",
+                    trimmed,
+                    root.display()
+                )),
+            });
+        }
+    }
+    None
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Stop runaway agent loops when the same command repeats `>= max_repeats` times in `window_secs`.
+pub fn check_circuit_breaker(
+    command: &str,
+    audit_path: &Path,
+    cfg: &CircuitBreakerConfig,
+) -> Option<Evaluation> {
+    if cfg.max_repeats == 0 || cfg.window_secs == 0 || command.trim().is_empty() {
+        return None;
+    }
+    let lines = audit::tail(audit_path, 48).ok()?;
+    let now = audit::now_unix();
+    let cutoff = now.saturating_sub(cfg.window_secs);
+    let target = audit::redact(command);
+    let repeats = lines
+        .iter()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| v.get("ts").and_then(Value::as_u64).unwrap_or(0) >= cutoff)
+        .filter(|v| v.get("command").and_then(Value::as_str) == Some(target.as_str()))
+        .count();
+    if repeats >= cfg.max_repeats as usize {
+        return Some(Evaluation {
+            action: Action::Block,
+            rule: Some("circuit-breaker".to_string()),
+            reason: Some(format!(
+                "runaway loop detected: command repeated {repeats} times in {}s",
+                cfg.window_secs
+            )),
+        });
     }
     None
 }

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- **OS-level Kernel Sandbox (`src/sandbox.rs`, `agent-gate sandbox [--no-net] [--dry-run] -- <cmd>`):**
+  - macOS built-in `/usr/bin/sandbox-exec` (Seatbelt) and Linux `bwrap` (Bubblewrap) runner with zero Docker/sudo requirement.
+  - Enforces kernel-level read denial on `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, and `~/.netrc`, restricts filesystem writes to `$PWD` + temp/cache, blocks policy modification inside the sandbox, and supports `--no-net` offline isolation.
+- **Runaway Loop Circuit Breaker (`circuit_breaker`):**
+  - Inspects recent `audit.jsonl` entries (zero daemon) and automatically blocks when an identical command repeats `>= max_repeats` times within `window_secs` (`circuit-breaker`).
+- **Hard Token Budget Stop (`traffic.hourly_token_limit`, `traffic.daily_token_limit`):**
+  - `agent-gate proxy` returns HTTP `429 Too Many Requests` before forwarding upstream when configured hourly or daily token ceilings are reached.
+- **Workspace Jail (`workspace_only: bool`):**
+  - Blocks `Write`/`Edit` tools targeting files outside the current working directory (including `../` traversal); enabled by default in `paranoid` pack and toggleable in Live Monitor `[3] Settings`.
+- **AST Absolute-Path Normalization & Script/DNS Exfil Rules (`src/ast.rs`, `src/packs.rs`):**
+  - Normalizes absolute binary paths (`/bin/rm -rf /` → `rm -rf /`, `/usr/bin/curl` → `curl`) during AST expansion.
+  - Added `block-dns-exfil`, `block-find-xargs-delete`, `ask-script-exfil` (`python -c`/`node -e` with network or `.env`/`.ssh`), and expanded `ask-git-destructive-local` (`git checkout -- .`, `git restore .`, `git stash drop/clear`).
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

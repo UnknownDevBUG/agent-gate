@@ -163,6 +163,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and traps
+    ScanRepo {
+        /// Repository directory to inspect (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Print findings as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Show recent audit log entries
     Logs {
         /// Number of entries to show
@@ -357,6 +366,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         } => run_init(&output, &mode, &pack, force),
         Command::Scan { path, json } => run_scan(&path, json),
         Command::ScanInstalled { json } => run_scan_installed(json),
+        Command::ScanRepo { path, json } => run_scan_repo(&path, json),
         Command::Logs {
             limit,
             file,
@@ -893,6 +903,20 @@ fn run_scan_installed(json: bool) -> Result<ExitCode> {
         );
     }
     print_findings(&findings, "installed agent configs/skills", json)
+}
+
+fn run_scan_repo(path: &Path, json: bool) -> Result<ExitCode> {
+    if !path.is_dir() {
+        bail!("repository path is not a directory: {}", path.display());
+    }
+    let (checked, findings) = scan::scan_repo(path)?;
+    if !json {
+        println!(
+            "agent-gate: inspected {checked} repo trust surface(s) in {}",
+            path.display()
+        );
+    }
+    print_findings(&findings, &path.display().to_string(), json)
 }
 
 fn run_logs(

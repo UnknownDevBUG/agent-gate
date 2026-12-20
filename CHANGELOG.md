@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
+### Added
+
+- **Automated RustSec / CVE CI Gate (`.github/workflows/ci.yml`):**
+  - Added `rustsec/audit-check@v2` job running on every push, pull request, and weekly schedule (`cron: "0 2 * * 1"`) to fail CI immediately if any crate in `Cargo.lock` receives a CVE or `RUSTSEC-*` advisory.
+- **Repository Pre-Trust Scanner (`agent-gate scan-repo [DIR] [--json]` in `src/scan.rs`, `src/main.rs`):**
+  - Inspects newly cloned or pulled repositories before opening an AI agent for Settings-as-Code and persistence traps (CVE-2025-59536 class): repo-level `.claude/settings.json` hooks and `*_BASE_URL`/`HTTP_PROXY` endpoint hijacks, auto-executed `.mcp.json` stdio servers and unpinned `npx`/`uvx` packages, VS Code `runOn: folderOpen` tasks, `package.json` install lifecycle scripts, active `.git/hooks`, and prompt injection / Unicode smuggling in `.cursorrules`, `CLAUDE.md`, `AGENTS.md`, and skill dirs.
+- **Proxy Upstream Host Allowlist (`traffic.allowed_hosts` in `src/config.rs`, `src/proxy.rs`):**
+  - Optional egress allowlist (exact hosts like `api.anthropic.com` / `127.0.0.1` or wildcard suffixes like `*.openai.com`) blocking unauthorized proxy destinations with HTTP `403 Forbidden` (`rule: proxy-egress`).
+- **Persistence / Sleeper-Agent Rules in `strict` & `paranoid` Packs (`src/packs.rs`):**
+  - Added `ask-write-persistence` and `ask-edit-persistence` guarding `.git/hooks/`, shell startup files (`~/.zshrc`, `~/.bashrc`, `~/.profile`), `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.mcp.json`, `.vscode/tasks.json`, and agent memory dirs.
+
+### Fixed
+
+- **Symlink Escape Prevention in `workspace_only` (`src/policy.rs`):**
+  - Resolved existing symlinks, symlinked ancestor directories, and dangling symlinks (CVE-2026-25724 class) in `check_workspace_jail` so symlink targets resolving outside `$PWD` cannot bypass the workspace write boundary.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

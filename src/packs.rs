@@ -163,6 +163,18 @@ rules:
     pattern: '(?i)\b(brew\s+install|npm\s+i(nstall)?\s+-g|pip3?\s+install\b)'
     action: ask
     reason: installing machine-level packages
+
+  - name: ask-write-persistence
+    tool: Write
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    action: ask
+    reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
+
+  - name: ask-edit-persistence
+    tool: Edit
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    action: ask
+    reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 "#;
 
 const PARANOID_PACK: &str = r#"# agent-gate policy (pack: paranoid) — maximum lockdown.
@@ -219,6 +231,18 @@ rules:
     pattern: '(?i)\b(brew|npm|pnpm|yarn|pip3?|uv|cargo\s+install|apt|apt-get)\b'
     action: ask
     reason: package installation requires explicit approval
+
+  - name: ask-write-persistence
+    tool: Write
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    action: ask
+    reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
+
+  - name: ask-edit-persistence
+    tool: Edit
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    action: ask
+    reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 "#;
 
 /// Render a built-in policy pack with the requested mode (`observe` or `enforce`).
@@ -305,6 +329,30 @@ mod tests {
         assert_eq!(
             compiled.evaluate_for_tool("env", Some("Bash")).action,
             Action::Ask
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/repo/.git/hooks/post-merge", Some("Write"))
+                .action,
+            Action::Ask
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/Users/dev/.zshrc", Some("Edit"))
+                .action,
+            Action::Ask
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/repo/.cursorrules", Some("Write"))
+                .action,
+            Action::Ask
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/repo/src/main.rs", Some("Write"))
+                .action,
+            Action::Allow
         );
     }
 }

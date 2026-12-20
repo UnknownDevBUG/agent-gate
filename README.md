@@ -119,7 +119,7 @@ agent-gate sandbox -- <any-ai-agent>            # Kernel blocks ~/.ssh, ~/.aws, 
 agent-gate sandbox --no-net -- <any-ai-agent>   # offline mode (localhost only)
 ```
 
-Or build from source (Rust 1.88+):
+Or build from source (Rust 1.89+):
 
 ```sh
 cargo install --path . --locked --features ast
@@ -134,6 +134,7 @@ tree-sitter and the C toolchain out of the build.
 ```sh
 agent-gate init --pack strict --mode observe   # writes ./agent-gate.yaml
 agent-gate doctor --bom                        # audits hooks, MCP, lock, skills, audit chain + AIBOM
+agent-gate scan-repo .                         # checks a repo for pre-trust hooks, rogue MCP & traps
 agent-gate eval "rm -rf /"                     # dry-run a command (exit 2)
 agent-gate audit-verify                        # verifies SHA-256 tamper-evident audit hash chain
 agent-gate report --format csv --window 24h    # exports guard + token usage summary

@@ -193,11 +193,12 @@ pub fn check_workspace_jail(
         if trimmed.is_empty() || trimmed.contains('\n') {
             continue;
         }
-        // Only treat path-like values as file targets (skip raw file content strings).
+        // Treat path-like values (and existing symlinks/files in cwd) as file targets.
         let looks_like_path = trimmed.starts_with('/')
             || trimmed.starts_with("~/")
             || trimmed.starts_with("./")
-            || trimmed.starts_with("../");
+            || trimmed.starts_with("../")
+            || root.join(trimmed).symlink_metadata().is_ok();
         if !looks_like_path {
             continue;
         }
@@ -207,13 +208,13 @@ pub fn check_workspace_jail(
         } else {
             root.join(expanded)
         };
-        let norm = normalize_lexical(&abs);
+        let norm = resolve_through_symlinks(&abs);
         if !norm.starts_with(&root) {
             return Some(Evaluation {
                 action: Action::Block,
                 rule: Some("workspace-jail".to_string()),
                 reason: Some(format!(
-                    "write target '{}' is outside workspace '{}'",
+                    "write target '{}' resolves outside workspace '{}'",
                     trimmed,
                     root.display()
                 )),
@@ -221,6 +222,44 @@ pub fn check_workspace_jail(
         }
     }
     None
+}
+
+/// Resolve `path` through existing symlinks, symlinked ancestor directories, and dangling
+/// symlinks so symlink escapes (CVE-2026-25724 class) cannot bypass `workspace_only`.
+fn resolve_through_symlinks(path: &Path) -> PathBuf {
+    let lexical = normalize_lexical(path);
+    if let Ok(canon) = std::fs::canonicalize(&lexical) {
+        return normalize_lexical(&canon);
+    }
+    // Check if the leaf itself is a dangling symlink (`read_link` succeeds while `canonicalize` fails).
+    if let Ok(link_target) = std::fs::read_link(&lexical) {
+        let joined = if link_target.is_absolute() {
+            link_target
+        } else {
+            lexical
+                .parent()
+                .unwrap_or_else(|| Path::new("/"))
+                .join(link_target)
+        };
+        return normalize_lexical(&joined);
+    }
+    // Otherwise walk up to the nearest existing ancestor, canonicalize it, and re-attach remaining components.
+    let mut cur = lexical.as_path();
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            tail.push(name);
+        }
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            let mut resolved = normalize_lexical(&canon_parent);
+            for comp in tail.into_iter().rev() {
+                resolved.push(comp);
+            }
+            return normalize_lexical(&resolved);
+        }
+        cur = parent;
+    }
+    lexical
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -582,5 +621,46 @@ mod tests {
         assert!(check_circuit_breaker("git status", Some("Bash"), &audit_path, &cb).is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_jail_blocks_symlink_and_dangling_symlink_escapes() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "agent-gate-sym-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret.txt");
+        std::fs::write(&secret, "top-secret").unwrap();
+
+        // 1. Direct symlink inside workspace pointing to outside file
+        let link_file = ws.join("innocent.txt");
+        symlink(&secret, &link_file).unwrap();
+        let ev1 = check_workspace_jail(&["./innocent.txt".to_string()], Some("Write"), &ws);
+        assert_eq!(ev1.unwrap().rule.as_deref(), Some("workspace-jail"));
+
+        // 2. Symlinked directory inside workspace pointing outside (new file inside it)
+        let link_dir = ws.join("sub");
+        symlink(&outside, &link_dir).unwrap();
+        let ev2 = check_workspace_jail(&["./sub/new.txt".to_string()], Some("Write"), &ws);
+        assert_eq!(ev2.unwrap().rule.as_deref(), Some("workspace-jail"));
+
+        // 3. Dangling symlink inside workspace pointing to non-existent outside target
+        let dangling = ws.join("dangling.txt");
+        symlink(outside.join("future.txt"), &dangling).unwrap();
+        let ev3 = check_workspace_jail(&["dangling.txt".to_string()], Some("Write"), &ws);
+        assert_eq!(ev3.unwrap().rule.as_deref(), Some("workspace-jail"));
+
+        // 4. Genuine file inside workspace is allowed
+        let ev_ok = check_workspace_jail(&["./safe.txt".to_string()], Some("Write"), &ws);
+        assert!(ev_ok.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

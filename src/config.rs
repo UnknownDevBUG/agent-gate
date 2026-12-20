@@ -146,6 +146,10 @@ pub struct TrafficConfig {
     /// Block outbound proxy requests whose body contains live API keys or private keys (HTTP 403).
     #[serde(default = "default_true")]
     pub block_secrets: bool,
+    /// Optional outbound upstream host allowlist for `agent-gate proxy` (empty = allow default routes).
+    /// Supports exact host (`api.anthropic.com`, `127.0.0.1`) or wildcard suffix (`*.openai.com`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
 }
 
 impl Default for TrafficConfig {
@@ -158,6 +162,7 @@ impl Default for TrafficConfig {
             hourly_token_limit: 0,
             daily_token_limit: 0,
             block_secrets: true,
+            allowed_hosts: Vec::new(),
         }
     }
 }

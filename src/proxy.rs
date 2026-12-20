@@ -184,6 +184,65 @@ pub fn handle_connection(
         req_model.as_deref(),
     );
 
+    // Optional upstream host allowlist: block proxy egress to unauthorized domains (HTTP 403).
+    if !traffic_cfg.allowed_hosts.is_empty() {
+        let host = extract_url_host(&target_url).unwrap_or_default();
+        if !host_is_allowed(&host, &traffic_cfg.allowed_hosts) {
+            let endpoint = forwarded_path
+                .split('?')
+                .next()
+                .unwrap_or(&forwarded_path)
+                .to_string();
+            let now = audit::now_unix();
+            let reason = format!("upstream host '{host}' not in traffic.allowed_hosts");
+            let audit_cfg = crate::config::AuditConfig {
+                path: audit_path.to_path_buf(),
+                ..Default::default()
+            };
+            let _ = audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: now,
+                    action: "block".to_string(),
+                    mode: "enforce".to_string(),
+                    source: Some("proxy".to_string()),
+                    agent: Some(agent_label.clone()),
+                    tool: Some("http_request".to_string()),
+                    latency_ms: Some(0),
+                    rule: Some("proxy-egress".to_string()),
+                    reason: Some(reason.clone()),
+                    command: Some(format!("{host}{endpoint}")),
+                },
+            );
+            let _ = traffic::append(
+                traffic_cfg,
+                &TrafficRecord {
+                    ts: now,
+                    source: "proxy".to_string(),
+                    agent: agent_label,
+                    provider: provider.clone(),
+                    model: req_model.unwrap_or(provider),
+                    endpoint,
+                    status: 403,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_tokens: 0,
+                    latency_ms: 0,
+                    bytes: req_body.len() as u64,
+                    background: is_idle_background(audit_path, now, traffic_cfg.idle_mins),
+                },
+            );
+            let body = serde_json::json!({
+                "error": {
+                    "type": "agent_gate_egress",
+                    "message": format!("agent-gate: {reason}")
+                }
+            })
+            .to_string();
+            return write_json(&mut client, 403, "Forbidden", &body);
+        }
+    }
+
     // Outbound Secret DLP: block requests carrying live API keys or private keys before they leave localhost.
     if traffic_cfg.block_secrets && !req_body.is_empty() {
         let body_text = String::from_utf8_lossy(&req_body);
@@ -584,6 +643,41 @@ pub fn resolve_upstream(path: &str, custom_upstream: Option<&str>) -> (String, S
     }
 }
 
+fn extract_url_host(url: &str) -> Option<String> {
+    let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next()?
+    } else {
+        host_port.split(':').next()?
+    };
+    let clean = host.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn host_is_allowed(host: &str, allowed: &[String]) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    allowed.iter().any(|pattern| {
+        let p = pattern.trim().to_ascii_lowercase();
+        if let Some(suffix) = p.strip_prefix("*.") {
+            h == suffix || h.ends_with(&format!(".{suffix}"))
+        } else {
+            h == p
+        }
+    })
+}
+
 fn infer_provider_from_url(url: &str) -> String {
     let lower = url.to_ascii_lowercase();
     for name in [
@@ -855,12 +949,7 @@ mod tests {
 
         let cfg = TrafficConfig {
             path: traffic_path.clone(),
-            max_days: 14,
-            max_mb: 20,
-            idle_mins: 5,
-            hourly_token_limit: 0,
-            daily_token_limit: 0,
-            block_secrets: true,
+            ..Default::default()
         };
         let opts = ProxyOptions {
             host: "127.0.0.1".to_string(),
@@ -935,12 +1024,8 @@ mod tests {
         };
         let cfg = TrafficConfig {
             path: path.clone(),
-            max_days: 14,
-            max_mb: 20,
-            idle_mins: 5,
             hourly_token_limit: 5_000,
-            daily_token_limit: 0,
-            block_secrets: true,
+            ..Default::default()
         };
         traffic::append(&cfg, &rec).unwrap();
         let hit = check_token_budget(&cfg, now);
@@ -1030,12 +1115,7 @@ mod tests {
         let proxy_addr = proxy_listener.local_addr().unwrap();
         let cfg = TrafficConfig {
             path: traffic_path.clone(),
-            max_days: 14,
-            max_mb: 20,
-            idle_mins: 5,
-            hourly_token_limit: 0,
-            daily_token_limit: 0,
-            block_secrets: true,
+            ..Default::default()
         };
         let opts = ProxyOptions {
             host: "127.0.0.1".to_string(),
@@ -1178,5 +1258,27 @@ mod tests {
         let traffic_raw = std::fs::read_to_string(&traffic_path).unwrap();
         assert!(traffic_raw.contains("\"status\":403"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_allowlist_matches_exact_and_wildcard_subdomains() {
+        let allowed = vec![
+            "api.anthropic.com".to_string(),
+            "*.openai.com".to_string(),
+            "127.0.0.1".to_string(),
+        ];
+        assert_eq!(
+            extract_url_host("https://api.anthropic.com:443/v1/messages").as_deref(),
+            Some("api.anthropic.com")
+        );
+        assert_eq!(
+            extract_url_host("http://[::1]:11434/api/chat").as_deref(),
+            Some("::1")
+        );
+        assert!(host_is_allowed("api.anthropic.com", &allowed));
+        assert!(host_is_allowed("api.openai.com", &allowed));
+        assert!(host_is_allowed("127.0.0.1", &allowed));
+        assert!(!host_is_allowed("evil-openai.com", &allowed));
+        assert!(!host_is_allowed("attacker.example", &allowed));
     }
 }

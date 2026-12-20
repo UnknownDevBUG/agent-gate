@@ -60,7 +60,8 @@ sandbox. The following are known limits rather than vulnerabilities:
 - **Supply chain & release integrity:** dependencies are pinned in `Cargo.lock`, CI builds
   with `--locked`, and release binaries ship with `SHA256SUMS.txt` plus GitHub build
   provenance attestations (`gh attestation verify`).
-- **Automated alerts:** this repository monitors **Dependabot alerts and security updates**,
+- **Automated alerts:** this repository runs **`rustsec/audit-check` (RustSec / CVE gate)** in CI
+  on every push, PR, and weekly schedule, alongside **Dependabot alerts and security updates**,
   **GitHub secret scanning + push protection**, **malware alerts**, and **gitleaks** in CI.
 
 ## Contributor security checklist

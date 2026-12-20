@@ -1,0 +1,38 @@
+[package]
+name = "agent-gate"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.75"
+license = "Apache-2.0"
+description = "Lightweight single-binary security gate for AI coding agents"
+repository = "https://github.com/UnknownDevBUG/agent-gate"
+homepage = "https://github.com/UnknownDevBUG/agent-gate"
+readme = "README.md"
+keywords = ["security", "ai", "cli", "hooks"]
+categories = ["command-line-utilities", "security"]
+
+[features]
+default = []
+# Shell AST expansion (tree-sitter-bash) to catch commands hidden in pipes/substitutions.
+ast = ["dep:tree-sitter", "dep:tree-sitter-bash"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.28"
+ratatui = "0.29"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+tree-sitter = { version = "0.25", optional = true }
+tree-sitter-bash = { version = "0.25", optional = true }
+# rustls-based TLS: no OpenSSL/CGO, cross-compiles cleanly.
+ureq = { version = "2", features = ["json"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

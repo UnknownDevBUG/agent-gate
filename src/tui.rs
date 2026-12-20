@@ -1,0 +1,841 @@
+//! `htop`-style live terminal monitor for `agent-gate`.
+//!
+//! Features:
+//! - Live auto-refresh (500ms file-stat polling) with `p` pause/resume.
+//! - Top 3-column telemetry header: action rate gauges + process RSS/policy info,
+//!   per-agent/provider activity breakdown, and live connector + MCP shield status.
+//! - Color-coded process-style event table showing `TIME`, `AGENT`, `TOOL`, `ACT`, `RULE`, `MS`, `COMMAND`.
+//! - Action filter (`f`), agent/provider filter (`a`), live search (`/`), detail pane, and htop footer bar.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Stdout;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::{execute, terminal};
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::{Frame, Terminal};
+use serde_json::Value;
+
+use crate::config::Config;
+use crate::connectors::LiveConnectorSummary;
+use crate::{audit, connectors};
+
+const ACTION_FILTERS: [Option<&str>; 5] = [
+    None,
+    Some("block"),
+    Some("ask"),
+    Some("warn"),
+    Some("allow"),
+];
+const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
+const RSS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub ts: u64,
+    pub action: String,
+    pub mode: String,
+    pub source: String,
+    pub agent: String,
+    pub tool: String,
+    pub latency_ms: Option<u64>,
+    pub rule: String,
+    pub reason: String,
+    pub command: String,
+}
+
+/// Load audit entries newest-first so operators immediately see live activity.
+pub fn load(path: &Path) -> Vec<Entry> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<Entry> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            let value: Value = serde_json::from_str(line).ok()?;
+            let source = str_field(&value, "source", "hook");
+            let agent = value
+                .get("agent")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| infer_legacy_agent(&value, &source));
+            Some(Entry {
+                ts: value.get("ts").and_then(Value::as_u64).unwrap_or(0),
+                action: str_field(&value, "action", "?"),
+                mode: str_field(&value, "mode", "-"),
+                source,
+                agent,
+                tool: str_field(&value, "tool", "-"),
+                latency_ms: value.get("latency_ms").and_then(Value::as_u64),
+                rule: str_field(&value, "rule", "-"),
+                reason: str_field(&value, "reason", "-"),
+                command: str_field(&value, "command", "-"),
+            })
+        })
+        .collect();
+    entries.reverse();
+    entries
+}
+
+fn str_field(value: &Value, key: &str, fallback: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+fn infer_legacy_agent(value: &Value, source: &str) -> String {
+    let cmd = value.get("command").and_then(Value::as_str).unwrap_or("");
+    if cmd.starts_with("mcp:") || source == "mcp" {
+        "mcp-proxy".to_string()
+    } else if source == "shell" {
+        "shell-wrap".to_string()
+    } else {
+        "generic".to_string()
+    }
+}
+
+/// RAII guard so raw mode and alternate screen are always restored, even on error or panic.
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode()?;
+        if let Err(err) = execute!(std::io::stdout(), terminal::EnterAlternateScreen) {
+            let _ = terminal::disable_raw_mode();
+            return Err(err.into());
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+        let _ = execute!(std::io::stdout(), terminal::LeaveAlternateScreen);
+    }
+}
+
+struct MetaSnapshot {
+    mode: String,
+    self_protect: bool,
+    rules_count: usize,
+    connectors: LiveConnectorSummary,
+    rss_kb: Option<u64>,
+}
+
+struct AppState {
+    entries: Vec<Entry>,
+    action_idx: usize,
+    agent_idx: usize,
+    query: String,
+    searching: bool,
+    paused: bool,
+    selected: usize,
+    last_file_sig: Option<(u64, SystemTime)>,
+    meta: MetaSnapshot,
+}
+
+impl AppState {
+    fn new(entries: Vec<Entry>, meta: MetaSnapshot, file_sig: Option<(u64, SystemTime)>) -> Self {
+        Self {
+            entries,
+            action_idx: 0,
+            agent_idx: 0,
+            query: String::new(),
+            searching: false,
+            paused: false,
+            selected: 0,
+            last_file_sig: file_sig,
+            meta,
+        }
+    }
+
+    fn active_action_filter(&self) -> Option<&'static str> {
+        ACTION_FILTERS[self.action_idx]
+    }
+
+    fn known_agents(&self) -> Vec<String> {
+        let mut set = BTreeMap::<String, usize>::new();
+        for e in &self.entries {
+            *set.entry(e.agent.clone()).or_insert(0) += 1;
+        }
+        set.into_keys().collect()
+    }
+
+    fn active_agent_filter(&self) -> Option<String> {
+        if self.agent_idx == 0 {
+            return None;
+        }
+        let agents = self.known_agents();
+        agents.get(self.agent_idx - 1).cloned()
+    }
+
+    fn visible(&self) -> Vec<&Entry> {
+        let action_filter = self.active_action_filter();
+        let agent_filter = self.active_agent_filter();
+        let q = self.query.to_ascii_lowercase();
+        self.entries
+            .iter()
+            .filter(|e| action_filter.map_or(true, |want| e.action.eq_ignore_ascii_case(want)))
+            .filter(|e| {
+                agent_filter
+                    .as_deref()
+                    .map_or(true, |want| e.agent.eq_ignore_ascii_case(want))
+            })
+            .filter(|e| {
+                q.is_empty()
+                    || e.command.to_ascii_lowercase().contains(&q)
+                    || e.rule.to_ascii_lowercase().contains(&q)
+                    || e.agent.to_ascii_lowercase().contains(&q)
+                    || e.tool.to_ascii_lowercase().contains(&q)
+                    || e.reason.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    fn clamp_selection(&mut self) {
+        let count = self.visible().len();
+        if count == 0 {
+            self.selected = 0;
+        } else if self.selected >= count {
+            self.selected = count - 1;
+        }
+    }
+}
+
+pub fn run(path: &Path, config: Option<&Config>) -> Result<()> {
+    let entries = load(path);
+    let meta = MetaSnapshot {
+        mode: config
+            .map(|c| c.mode.as_str().to_string())
+            .unwrap_or_else(|| "unknown".to_string()),
+        self_protect: config.map(|c| c.self_protect).unwrap_or(true),
+        rules_count: config.map(|c| c.rules.len()).unwrap_or(0),
+        connectors: connectors::live_summary(config),
+        rss_kb: current_rss_kb(),
+    };
+    let mut app = AppState::new(entries, meta, file_signature(path));
+    let _guard = TerminalGuard::enter()?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    let result = event_loop(&mut terminal, path, &mut app);
+    let _ = terminal.show_cursor();
+    result
+}
+
+fn file_signature(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some((meta.len(), mtime))
+}
+
+/// Read current process RSS in KiB without external crates.
+fn current_rss_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let statm = fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        Some(pages * 4)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let pid = std::process::id().to_string();
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    path: &Path,
+    app: &mut AppState,
+) -> Result<()> {
+    let mut last_poll = Instant::now();
+    let mut last_rss = Instant::now();
+
+    loop {
+        if !app.paused && last_poll.elapsed() >= REFRESH_INTERVAL {
+            let sig = file_signature(path);
+            if sig != app.last_file_sig {
+                app.entries = load(path);
+                app.last_file_sig = sig;
+                app.clamp_selection();
+            }
+            last_poll = Instant::now();
+        }
+        if last_rss.elapsed() >= RSS_REFRESH_INTERVAL {
+            app.meta.rss_kb = current_rss_kb();
+            last_rss = Instant::now();
+        }
+
+        terminal
+            .draw(|frame| draw(frame, app))
+            .context("cannot draw terminal UI")?;
+        if !event::poll(Duration::from_millis(150))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        if app.searching {
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter => app.searching = false,
+                KeyCode::Backspace => {
+                    app.query.pop();
+                    app.clamp_selection();
+                }
+                KeyCode::Char(c) => {
+                    app.query.push(c);
+                    app.selected = 0;
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        let count = app.visible().len();
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+            KeyCode::Char('p') => app.paused = !app.paused,
+            KeyCode::Char('r') => {
+                app.entries = load(path);
+                app.last_file_sig = file_signature(path);
+                app.meta.rss_kb = current_rss_kb();
+                app.selected = 0;
+            }
+            KeyCode::Char('f') => {
+                app.action_idx = (app.action_idx + 1) % ACTION_FILTERS.len();
+                app.selected = 0;
+            }
+            KeyCode::Char('a') => {
+                let total_agents = app.known_agents().len();
+                app.agent_idx = (app.agent_idx + 1) % (total_agents + 1);
+                app.selected = 0;
+            }
+            KeyCode::Char('/') => app.searching = true,
+            KeyCode::Char('c') => {
+                app.query.clear();
+                app.action_idx = 0;
+                app.agent_idx = 0;
+                app.selected = 0;
+            }
+            KeyCode::Down | KeyCode::Char('j') if count > 0 => {
+                app.selected = app.selected.saturating_add(1).min(count - 1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.selected = app.selected.saturating_sub(1);
+            }
+            KeyCode::PageDown if count > 0 => {
+                app.selected = app.selected.saturating_add(10).min(count - 1);
+            }
+            KeyCode::PageUp => {
+                app.selected = app.selected.saturating_sub(10);
+            }
+            KeyCode::End | KeyCode::Char('G') if count > 0 => {
+                app.selected = count - 1;
+            }
+            KeyCode::Home | KeyCode::Char('g') => app.selected = 0,
+            _ => {}
+        }
+    }
+}
+
+fn action_style(action: &str) -> Style {
+    match action {
+        "block" => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        "ask" | "warn" => Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+        "allow" => Style::default().fg(Color::Green),
+        _ => Style::default(),
+    }
+}
+
+fn agent_style(agent: &str) -> Style {
+    match agent {
+        "claude" => Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+        "cursor" => Style::default()
+            .fg(Color::Magenta)
+            .add_modifier(Modifier::BOLD),
+        "gemini" => Style::default()
+            .fg(Color::Blue)
+            .add_modifier(Modifier::BOLD),
+        "windsurf" => Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
+        "mcp-proxy" => Style::default().fg(Color::LightGreen),
+        "shell-wrap" => Style::default().fg(Color::Yellow),
+        _ => Style::default().fg(Color::Gray),
+    }
+}
+
+fn ascii_meter(count: usize, total: usize, width: usize) -> String {
+    let filled = (count * width + total / 2)
+        .checked_div(total)
+        .unwrap_or(0)
+        .min(width);
+    format!(
+        "[{}{}]",
+        "|".repeat(filled),
+        ".".repeat(width.saturating_sub(filled))
+    )
+}
+
+fn draw(frame: &mut Frame, app: &AppState) {
+    let layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(7), // htop-style telemetry header
+            Constraint::Min(8),    // live event table
+            Constraint::Length(5), // selected entry detail
+            Constraint::Length(1), // htop keybinding footer
+        ])
+        .split(frame.area());
+
+    draw_header(frame, layout[0], app);
+    draw_table(frame, layout[1], app);
+    draw_detail(frame, layout[2], app);
+    draw_footer(frame, layout[3], app);
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage(38),
+            Constraint::Percentage(34),
+            Constraint::Percentage(28),
+        ])
+        .split(area);
+
+    let total = app.entries.len();
+    let blocks = app.entries.iter().filter(|e| e.action == "block").count();
+    let asks = app
+        .entries
+        .iter()
+        .filter(|e| e.action == "ask" || e.action == "warn")
+        .count();
+    let allows = app.entries.iter().filter(|e| e.action == "allow").count();
+    let pct = |n: usize| (n * 100).checked_div(total).unwrap_or(0);
+
+    let rss_str = app
+        .meta
+        .rss_kb
+        .map(|kb| format!("{:.1} MB", kb as f64 / 1024.0))
+        .unwrap_or_else(|| "n/a".to_string());
+    let mode_color = if app.meta.mode == "enforce" {
+        Color::Green
+    } else {
+        Color::Yellow
+    };
+    let live_span = if app.paused {
+        Span::styled(
+            " PAUSED ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled(
+            " LIVE ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+
+    let meters = vec![
+        Line::from(vec![
+            live_span,
+            Span::raw(" mode:"),
+            Span::styled(
+                app.meta.mode.to_uppercase(),
+                Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(
+                "  ast:{}  self:{}",
+                if cfg!(feature = "ast") { "on" } else { "off" },
+                if app.meta.self_protect { "on" } else { "off" }
+            )),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "BLK ",
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                ascii_meter(blocks, total, 10),
+                Style::default().fg(Color::Red),
+            ),
+            Span::raw(format!(" {:>3}% ({blocks})", pct(blocks))),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "ASK ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                ascii_meter(asks, total, 10),
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::raw(format!(" {:>3}% ({asks})", pct(asks))),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "ALW ",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                ascii_meter(allows, total, 10),
+                Style::default().fg(Color::Green),
+            ),
+            Span::raw(format!(" {:>3}% ({allows})", pct(allows))),
+        ]),
+        Line::from(Span::styled(
+            format!("RSS:{rss_str} | Idle:0 MB | Rules:{}", app.meta.rules_count),
+            Style::default().fg(Color::Gray),
+        )),
+    ];
+    frame.render_widget(
+        Paragraph::new(meters).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" agent-gate monitor "),
+        ),
+        cols[0],
+    );
+
+    // Center panel: per-provider breakdown
+    let mut by_agent: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for e in &app.entries {
+        let stat = by_agent.entry(e.agent.as_str()).or_insert((0, 0));
+        stat.0 += 1;
+        if e.action == "block" {
+            stat.1 += 1;
+        }
+    }
+    let mut sorted: Vec<(&str, usize, usize)> = by_agent
+        .into_iter()
+        .map(|(a, (tot, blk))| (a, tot, blk))
+        .collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+
+    let mut provider_lines: Vec<Line> = sorted
+        .into_iter()
+        .take(5)
+        .map(|(agent, cnt, blk)| {
+            Line::from(vec![
+                Span::styled(format!("{agent:<10} "), agent_style(agent)),
+                Span::styled(ascii_meter(cnt, total, 8), Style::default().fg(Color::Cyan)),
+                Span::raw(format!(" {:>3} ", cnt)),
+                Span::styled(format!("({blk} blk)"), Style::default().fg(Color::Red)),
+            ])
+        })
+        .collect();
+    if provider_lines.is_empty() {
+        provider_lines.push(Line::from(Span::styled(
+            "waiting for agent events...",
+            Style::default().fg(Color::Gray),
+        )));
+    }
+    frame.render_widget(
+        Paragraph::new(provider_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" by agent / provider "),
+        ),
+        cols[1],
+    );
+
+    // Right panel: connectors + MCP shield status
+    let mut conn_lines: Vec<Line> = app
+        .meta
+        .connectors
+        .connectors
+        .iter()
+        .take(4)
+        .map(|(name, detected, hooked)| {
+            let (dot, st, col) = if *hooked {
+                ("● ", "hooked", Color::Green)
+            } else if *detected {
+                ("◐ ", "unhooked", Color::Yellow)
+            } else {
+                ("○ ", "absent", Color::DarkGray)
+            };
+            Line::from(vec![
+                Span::styled(dot, Style::default().fg(col)),
+                Span::raw(format!("{name:<11} ")),
+                Span::styled(st, Style::default().fg(col)),
+            ])
+        })
+        .collect();
+    let mcp_col = if app.meta.connectors.mcp_total > 0
+        && app.meta.connectors.mcp_wrapped == app.meta.connectors.mcp_total
+    {
+        Color::Green
+    } else if app.meta.connectors.mcp_total > 0 {
+        Color::Yellow
+    } else {
+        Color::DarkGray
+    };
+    conn_lines.push(Line::from(vec![
+        Span::styled("● ", Style::default().fg(mcp_col)),
+        Span::raw("MCP Proxy   "),
+        Span::styled(
+            format!(
+                "{}/{}",
+                app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
+            ),
+            Style::default().fg(mcp_col),
+        ),
+    ]));
+    frame.render_widget(
+        Paragraph::new(conn_lines).block(Block::default().borders(Borders::ALL).title(" shields ")),
+        cols[2],
+    );
+}
+
+fn draw_table(frame: &mut Frame, area: Rect, app: &AppState) {
+    let visible = app.visible();
+    let act_lbl = app.active_action_filter().unwrap_or("all");
+    let agt_lbl = app
+        .active_agent_filter()
+        .unwrap_or_else(|| "all".to_string());
+    let search_lbl = if app.searching {
+        format!(" | search: {}_", app.query)
+    } else if !app.query.is_empty() {
+        format!(" | search: {}", app.query)
+    } else {
+        String::new()
+    };
+
+    let header = Row::new(vec![
+        "TIME (UTC)",
+        "AGENT",
+        "TOOL",
+        "ACT",
+        "RULE",
+        "MS",
+        "COMMAND",
+    ])
+    .style(
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    );
+
+    let rows: Vec<Row> = visible
+        .iter()
+        .map(|entry| {
+            let full_ts = audit::format_ts(entry.ts);
+            // Compact `MM-DD HH:MM:SS` keeps narrow terminals readable while detail shows full context.
+            let short_ts = full_ts.get(5..19).unwrap_or(&full_ts).to_string();
+            let ms = entry
+                .latency_ms
+                .map(|v| format!("{v}ms"))
+                .unwrap_or_else(|| "-".to_string());
+            Row::new(vec![
+                Cell::from(short_ts),
+                Cell::from(entry.agent.clone()).style(agent_style(&entry.agent)),
+                Cell::from(entry.tool.clone()),
+                Cell::from(entry.action.to_uppercase()).style(action_style(&entry.action)),
+                Cell::from(entry.rule.clone()),
+                Cell::from(ms),
+                Cell::from(entry.command.clone()),
+            ])
+        })
+        .collect();
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(15),
+            Constraint::Length(10),
+            Constraint::Length(9),
+            Constraint::Length(6),
+            Constraint::Length(22),
+            Constraint::Length(5),
+            Constraint::Min(24),
+        ],
+    )
+    .header(header)
+    .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+    .block(Block::default().borders(Borders::ALL).title(format!(
+        " live events — {}/{} [act:{act_lbl} | agent:{agt_lbl}{search_lbl}] ",
+        visible.len(),
+        app.entries.len()
+    )));
+
+    let mut state = TableState::default();
+    if !visible.is_empty() {
+        state.select(Some(app.selected.min(visible.len() - 1)));
+    }
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn draw_detail(frame: &mut Frame, area: Rect, app: &AppState) {
+    let visible = app.visible();
+    let detail_text = visible
+        .get(app.selected)
+        .map(|e| {
+            let ms = e
+                .latency_ms
+                .map(|v| format!("{v}ms"))
+                .unwrap_or_else(|| "-".to_string());
+            format!(
+                "agent: {} ({})  tool: {}  action: {} (mode={}, {ms})  rule: {}\nreason: {}\ncommand: {}",
+                e.agent, e.source, e.tool, e.action, e.mode, e.rule, e.reason, e.command
+            )
+        })
+        .unwrap_or_else(|| "no matching audit entries".to_string());
+    let detail = Paragraph::new(detail_text)
+        .wrap(Wrap { trim: false })
+        .block(Block::default().borders(Borders::ALL).title(" detail "));
+    frame.render_widget(detail, area);
+}
+
+fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
+    let keys = [
+        ("j/k", "Move"),
+        ("f", "Action"),
+        ("a", "Agent"),
+        ("/", "Search"),
+        ("p", if app.paused { "Resume" } else { "Pause" }),
+        ("r", "Reload"),
+        ("c", "Clear"),
+        ("q", "Quit"),
+    ];
+    let mut spans = Vec::new();
+    for (k, label) in keys {
+        spans.push(Span::styled(
+            format!(" {k} "),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(
+            format!("{label} "),
+            Style::default().fg(Color::Black).bg(Color::Cyan),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_meta() -> MetaSnapshot {
+        MetaSnapshot {
+            mode: "enforce".to_string(),
+            self_protect: true,
+            rules_count: 14,
+            connectors: LiveConnectorSummary {
+                connectors: Vec::new(),
+                mcp_wrapped: 0,
+                mcp_total: 0,
+            },
+            rss_kb: Some(4096),
+        }
+    }
+
+    #[test]
+    fn load_reverses_order_and_infers_legacy_agent() {
+        let path = std::env::temp_dir().join(format!(
+            "agent-gate-tui-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            "{\"ts\":1,\"action\":\"allow\",\"rule\":null,\"command\":\"ls\"}\nbroken\n{\"ts\":2,\"action\":\"block\",\"agent\":\"claude\",\"tool\":\"Bash\",\"latency_ms\":1,\"rule\":\"r1\",\"command\":\"rm -rf /\"}\n",
+        )
+        .unwrap();
+        let entries = load(&path);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].agent, "claude");
+        assert_eq!(entries[0].tool, "Bash");
+        assert_eq!(entries[0].latency_ms, Some(1));
+        assert_eq!(entries[1].agent, "generic");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn filter_by_action_agent_and_search_narrows_entries() {
+        let mut app = AppState::new(
+            vec![
+                Entry {
+                    ts: 2,
+                    action: "block".to_string(),
+                    mode: "enforce".to_string(),
+                    source: "hook".to_string(),
+                    agent: "claude".to_string(),
+                    tool: "Bash".to_string(),
+                    latency_ms: Some(1),
+                    rule: "block-rm".to_string(),
+                    reason: "destructive".to_string(),
+                    command: "rm -rf /".to_string(),
+                },
+                Entry {
+                    ts: 1,
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    source: "hook".to_string(),
+                    agent: "cursor".to_string(),
+                    tool: "shell".to_string(),
+                    latency_ms: Some(0),
+                    rule: "-".to_string(),
+                    reason: "-".to_string(),
+                    command: "ls -la".to_string(),
+                },
+            ],
+            test_meta(),
+            None,
+        );
+        app.action_idx = 1; // block
+        assert_eq!(app.visible().len(), 1);
+        app.action_idx = 0; // all
+        app.agent_idx = 2; // cursor (BTreeMap order: claude=1, cursor=2)
+        assert_eq!(app.visible().len(), 1);
+        assert_eq!(app.visible()[0].agent, "cursor");
+        app.agent_idx = 0;
+        app.query = "bash".to_string();
+        assert_eq!(app.visible().len(), 1);
+        assert_eq!(app.visible()[0].agent, "claude");
+    }
+}

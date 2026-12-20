@@ -1,16 +1,15 @@
-//! `htop`-style live terminal monitor for `agent-gate`.
+//! Live terminal monitor for `agent-gate`.
 //!
-//! Features:
-//! - Live auto-refresh (500ms file-stat polling) with `p` pause/resume.
-//! - Top 3-column telemetry header: action rate gauges + process RSS/policy info,
-//!   per-agent/provider activity breakdown, and live connector + MCP shield status.
-//! - Color-coded process-style event table showing `TIME`, `AGENT`, `TOOL`, `ACT`, `RULE`, `MS`, `COMMAND`.
-//! - Action filter (`f`), agent/provider filter (`a`), live search (`/`), detail pane, and htop footer bar.
+//! Three views in one lightweight binary:
+//! - `[1] Guard`: live hook/MCP/shell decisions, action gauges, per-agent breakdown, shields.
+//! - `[2] Tokens & Traffic`: 2-pane agent/app token usage + outbound request feed + `[BG]` idle burn.
+//! - `[3] Settings`: live view/edit of runtime & log retention settings (read-only when OS-locked).
+//! - `[?] Help & About`: shortcuts and project credits overlay.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Stdout;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
@@ -24,9 +23,10 @@ use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, 
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
 
-use crate::config::Config;
+use crate::config::{Config, Mode};
 use crate::connectors::LiveConnectorSummary;
-use crate::{audit, connectors};
+use crate::traffic::TrafficRecord;
+use crate::{audit, config, connectors, lock, traffic, tui_views};
 
 const ACTION_FILTERS: [Option<&str>; 5] = [
     None,
@@ -37,6 +37,43 @@ const ACTION_FILTERS: [Option<&str>; 5] = [
 ];
 const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const RSS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+
+const DAYS_STEPS: [u32; 6] = [0, 3, 7, 14, 30, 90];
+const MB_STEPS: [u32; 6] = [0, 5, 10, 20, 50, 100];
+const IDLE_STEPS: [u32; 6] = [0, 2, 5, 10, 15, 30];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Guard,
+    Tokens,
+    Settings,
+}
+
+impl Tab {
+    fn from_arg(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "tokens" | "traffic" | "2" => Tab::Tokens,
+            "settings" | "config" | "3" => Tab::Settings,
+            _ => Tab::Guard,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Tab::Guard => Tab::Tokens,
+            Tab::Tokens => Tab::Settings,
+            Tab::Settings => Tab::Guard,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenWindow {
+    All,
+    Hour1,
+    Day1,
+    Day7,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -128,29 +165,54 @@ impl Drop for TerminalGuard {
     }
 }
 
-struct MetaSnapshot {
-    mode: String,
-    self_protect: bool,
-    rules_count: usize,
-    connectors: LiveConnectorSummary,
-    rss_kb: Option<u64>,
+pub struct MetaSnapshot {
+    pub mode: String,
+    pub self_protect: bool,
+    pub rules_count: usize,
+    pub connectors: LiveConnectorSummary,
+    pub rss_kb: Option<u64>,
 }
 
-struct AppState {
-    entries: Vec<Entry>,
-    action_idx: usize,
-    agent_idx: usize,
-    query: String,
-    searching: bool,
-    paused: bool,
-    selected: usize,
-    last_file_sig: Option<(u64, SystemTime)>,
-    meta: MetaSnapshot,
+pub struct AppState {
+    pub tab: Tab,
+    pub show_about: bool,
+    pub entries: Vec<Entry>,
+    pub action_idx: usize,
+    pub agent_idx: usize,
+    pub query: String,
+    pub searching: bool,
+    pub paused: bool,
+    pub selected: usize,
+    pub last_file_sig: Option<(u64, SystemTime)>,
+    pub last_traffic_sig: Option<(u64, SystemTime)>,
+    pub meta: MetaSnapshot,
+    pub traffic: Vec<TrafficRecord>,
+    pub token_agent_idx: usize,
+    pub token_row_idx: usize,
+    pub token_pane_right: bool,
+    pub token_window: TokenWindow,
+    pub token_bg_only: bool,
+    pub policy_path: PathBuf,
+    pub config: Config,
+    pub policy_locked: bool,
+    pub settings_idx: usize,
+    pub settings_dirty: bool,
+    pub status_msg: Option<String>,
 }
 
 impl AppState {
-    fn new(entries: Vec<Entry>, meta: MetaSnapshot, file_sig: Option<(u64, SystemTime)>) -> Self {
+    fn new(
+        entries: Vec<Entry>,
+        traffic_records: Vec<TrafficRecord>,
+        meta: MetaSnapshot,
+        policy_path: PathBuf,
+        cfg: Config,
+        initial_tab: Tab,
+    ) -> Self {
+        let policy_locked = lock::is_locked(&policy_path);
         Self {
+            tab: initial_tab,
+            show_about: false,
             entries,
             action_idx: 0,
             agent_idx: 0,
@@ -158,8 +220,21 @@ impl AppState {
             searching: false,
             paused: false,
             selected: 0,
-            last_file_sig: file_sig,
+            last_file_sig: None,
+            last_traffic_sig: None,
             meta,
+            traffic: traffic_records,
+            token_agent_idx: 0,
+            token_row_idx: 0,
+            token_pane_right: false,
+            token_window: TokenWindow::All,
+            token_bg_only: false,
+            policy_path,
+            config: cfg,
+            policy_locked,
+            settings_idx: 0,
+            settings_dirty: false,
+            status_msg: None,
         }
     }
 
@@ -179,11 +254,10 @@ impl AppState {
         if self.agent_idx == 0 {
             return None;
         }
-        let agents = self.known_agents();
-        agents.get(self.agent_idx - 1).cloned()
+        self.known_agents().get(self.agent_idx - 1).cloned()
     }
 
-    fn visible(&self) -> Vec<&Entry> {
+    pub fn visible(&self) -> Vec<&Entry> {
         let action_filter = self.active_action_filter();
         let agent_filter = self.active_agent_filter();
         let q = self.query.to_ascii_lowercase();
@@ -206,31 +280,161 @@ impl AppState {
             .collect()
     }
 
+    pub fn windowed_traffic(&self) -> Vec<TrafficRecord> {
+        let cutoff = self.token_window.cutoff(audit::now_unix());
+        self.traffic
+            .iter()
+            .filter(|r| cutoff.map_or(true, |c| r.ts >= c))
+            .filter(|r| !self.token_bg_only || r.background)
+            .cloned()
+            .collect()
+    }
+
+    pub fn visible_traffic(&self) -> Vec<&TrafficRecord> {
+        let cutoff = self.token_window.cutoff(audit::now_unix());
+        let selected_agent = if self.token_agent_idx == 0 {
+            None
+        } else {
+            let scoped = self.windowed_traffic();
+            traffic::summarize_by_agent(&scoped)
+                .get(self.token_agent_idx - 1)
+                .map(|s| s.agent.clone())
+        };
+        self.traffic
+            .iter()
+            .filter(|r| cutoff.map_or(true, |c| r.ts >= c))
+            .filter(|r| !self.token_bg_only || r.background)
+            .filter(|r| {
+                selected_agent
+                    .as_deref()
+                    .map_or(true, |a| r.agent.eq_ignore_ascii_case(a))
+            })
+            .collect()
+    }
+
     fn clamp_selection(&mut self) {
         let count = self.visible().len();
-        if count == 0 {
-            self.selected = 0;
-        } else if self.selected >= count {
-            self.selected = count - 1;
+        self.selected = if count == 0 {
+            0
+        } else {
+            self.selected.min(count - 1)
+        };
+        let t_count = self.visible_traffic().len();
+        self.token_row_idx = if t_count == 0 {
+            0
+        } else {
+            self.token_row_idx.min(t_count - 1)
+        };
+    }
+
+    fn adjust_setting(&mut self, forward: bool) {
+        if self.policy_locked {
+            self.status_msg =
+                Some("Policy is OS-locked. Run `agent-gate unlock` to edit.".to_string());
+            return;
+        }
+        match self.settings_idx {
+            0 => {
+                self.config.mode = if self.config.mode == Mode::Enforce {
+                    Mode::Observe
+                } else {
+                    Mode::Enforce
+                };
+            }
+            1 => self.config.self_protect = !self.config.self_protect,
+            2 => {
+                self.config.audit.max_days =
+                    cycle_u32(self.config.audit.max_days, &DAYS_STEPS, forward);
+            }
+            3 => {
+                self.config.audit.max_mb = cycle_u32(self.config.audit.max_mb, &MB_STEPS, forward);
+            }
+            4 => {
+                self.config.traffic.max_days =
+                    cycle_u32(self.config.traffic.max_days, &DAYS_STEPS, forward);
+            }
+            5 => {
+                self.config.traffic.max_mb =
+                    cycle_u32(self.config.traffic.max_mb, &MB_STEPS, forward);
+            }
+            6 => {
+                self.config.traffic.idle_mins =
+                    cycle_u32(self.config.traffic.idle_mins, &IDLE_STEPS, forward);
+            }
+            _ => return,
+        }
+        self.settings_dirty = true;
+        self.status_msg = Some("Modified — press `s` to save to agent-gate.yaml.".to_string());
+    }
+
+    fn save_settings(&mut self) {
+        self.policy_locked = lock::is_locked(&self.policy_path);
+        if self.policy_locked {
+            self.status_msg =
+                Some("Cannot save: policy is OS-locked. Run `agent-gate unlock`.".to_string());
+            return;
+        }
+        match config::save_runtime_settings(&self.policy_path, &self.config) {
+            Ok(()) => {
+                self.settings_dirty = false;
+                self.meta.mode = self.config.mode.as_str().to_string();
+                self.meta.self_protect = self.config.self_protect;
+                self.status_msg = Some(format!("Saved settings to {}", self.policy_path.display()));
+            }
+            Err(err) => {
+                self.status_msg = Some(format!("Save failed: {err:#}"));
+            }
         }
     }
 }
 
-pub fn run(path: &Path, config: Option<&Config>) -> Result<()> {
-    let entries = load(path);
+fn cycle_u32(current: u32, steps: &[u32], forward: bool) -> u32 {
+    let pos = steps
+        .iter()
+        .position(|&v| v == current)
+        .unwrap_or_else(|| steps.iter().position(|&v| v > current).unwrap_or(0));
+    let next = if forward {
+        (pos + 1) % steps.len()
+    } else if pos == 0 {
+        steps.len() - 1
+    } else {
+        pos - 1
+    };
+    steps[next]
+}
+
+pub fn run(
+    policy_path: &Path,
+    audit_path: &Path,
+    loaded_config: Option<Config>,
+    initial_tab: &str,
+) -> Result<()> {
+    let cfg = loaded_config.unwrap_or_default();
+    let entries = load(audit_path);
+    let audit_ts: Vec<u64> = entries.iter().map(|e| e.ts).collect();
+    let traffic_path = audit::resolve_path(&cfg.traffic.path);
+    let traffic_records = traffic::load_all(&cfg.traffic, &audit_ts, true);
+
     let meta = MetaSnapshot {
-        mode: config
-            .map(|c| c.mode.as_str().to_string())
-            .unwrap_or_else(|| "unknown".to_string()),
-        self_protect: config.map(|c| c.self_protect).unwrap_or(true),
-        rules_count: config.map(|c| c.rules.len()).unwrap_or(0),
-        connectors: connectors::live_summary(config),
+        mode: cfg.mode.as_str().to_string(),
+        self_protect: cfg.self_protect,
+        rules_count: cfg.rules.len(),
+        connectors: connectors::live_summary(Some(&cfg)),
         rss_kb: current_rss_kb(),
     };
-    let mut app = AppState::new(entries, meta, file_signature(path));
+    let mut app = AppState::new(
+        entries,
+        traffic_records,
+        meta,
+        policy_path.to_path_buf(),
+        cfg,
+        Tab::from_arg(initial_tab),
+    );
+    app.last_file_sig = file_signature(audit_path);
+    app.last_traffic_sig = file_signature(&traffic_path);
     let _guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
-    let result = event_loop(&mut terminal, path, &mut app);
+    let result = event_loop(&mut terminal, audit_path, &traffic_path, &mut app);
     let _ = terminal.show_cursor();
     result
 }
@@ -264,9 +468,20 @@ fn current_rss_kb() -> Option<u64> {
     }
 }
 
+fn reload_data(audit_path: &Path, traffic_path: &Path, app: &mut AppState) {
+    app.entries = load(audit_path);
+    app.last_file_sig = file_signature(audit_path);
+    let audit_ts: Vec<u64> = app.entries.iter().map(|e| e.ts).collect();
+    app.traffic = traffic::load_all(&app.config.traffic, &audit_ts, true);
+    app.last_traffic_sig = file_signature(traffic_path);
+    app.policy_locked = lock::is_locked(&app.policy_path);
+    app.clamp_selection();
+}
+
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    path: &Path,
+    audit_path: &Path,
+    traffic_path: &Path,
     app: &mut AppState,
 ) -> Result<()> {
     let mut last_poll = Instant::now();
@@ -274,11 +489,10 @@ fn event_loop(
 
     loop {
         if !app.paused && last_poll.elapsed() >= REFRESH_INTERVAL {
-            let sig = file_signature(path);
-            if sig != app.last_file_sig {
-                app.entries = load(path);
-                app.last_file_sig = sig;
-                app.clamp_selection();
+            let a_sig = file_signature(audit_path);
+            let t_sig = file_signature(traffic_path);
+            if a_sig != app.last_file_sig || t_sig != app.last_traffic_sig {
+                reload_data(audit_path, traffic_path, app);
             }
             last_poll = Instant::now();
         }
@@ -299,6 +513,17 @@ fn event_loop(
         if key.kind != KeyEventKind::Press {
             continue;
         }
+
+        if app.show_about {
+            if matches!(
+                key.code,
+                KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
+            ) {
+                app.show_about = false;
+            }
+            continue;
+        }
+
         if app.searching {
             match key.code {
                 KeyCode::Esc | KeyCode::Enter => app.searching = false,
@@ -315,50 +540,136 @@ fn event_loop(
             continue;
         }
 
-        let count = app.visible().len();
+        // Global shortcuts across all tabs
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-            KeyCode::Char('p') => app.paused = !app.paused,
+            KeyCode::Char('?') => {
+                app.show_about = true;
+                continue;
+            }
+            KeyCode::Char('1') => {
+                app.tab = Tab::Guard;
+                continue;
+            }
+            KeyCode::Char('2') => {
+                app.tab = Tab::Tokens;
+                continue;
+            }
+            KeyCode::Char('3') => {
+                app.tab = Tab::Settings;
+                app.policy_locked = lock::is_locked(&app.policy_path);
+                continue;
+            }
+            KeyCode::Tab => {
+                app.tab = app.tab.next();
+                continue;
+            }
+            KeyCode::Char('p') => {
+                app.paused = !app.paused;
+                continue;
+            }
             KeyCode::Char('r') => {
-                app.entries = load(path);
-                app.last_file_sig = file_signature(path);
+                reload_data(audit_path, traffic_path, app);
                 app.meta.rss_kb = current_rss_kb();
-                app.selected = 0;
+                continue;
             }
-            KeyCode::Char('f') => {
-                app.action_idx = (app.action_idx + 1) % ACTION_FILTERS.len();
-                app.selected = 0;
-            }
-            KeyCode::Char('a') => {
-                let total_agents = app.known_agents().len();
-                app.agent_idx = (app.agent_idx + 1) % (total_agents + 1);
-                app.selected = 0;
-            }
-            KeyCode::Char('/') => app.searching = true,
-            KeyCode::Char('c') => {
-                app.query.clear();
-                app.action_idx = 0;
-                app.agent_idx = 0;
-                app.selected = 0;
-            }
-            KeyCode::Down | KeyCode::Char('j') if count > 0 => {
-                app.selected = app.selected.saturating_add(1).min(count - 1);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                app.selected = app.selected.saturating_sub(1);
-            }
-            KeyCode::PageDown if count > 0 => {
-                app.selected = app.selected.saturating_add(10).min(count - 1);
-            }
-            KeyCode::PageUp => {
-                app.selected = app.selected.saturating_sub(10);
-            }
-            KeyCode::End | KeyCode::Char('G') if count > 0 => {
-                app.selected = count - 1;
-            }
-            KeyCode::Home | KeyCode::Char('g') => app.selected = 0,
             _ => {}
         }
+
+        match app.tab {
+            Tab::Guard => handle_guard_key(key.code, app),
+            Tab::Tokens => handle_tokens_key(key.code, app),
+            Tab::Settings => handle_settings_key(key.code, app),
+        }
+    }
+}
+
+fn handle_guard_key(code: KeyCode, app: &mut AppState) {
+    let count = app.visible().len();
+    match code {
+        KeyCode::Char('f') => {
+            app.action_idx = (app.action_idx + 1) % ACTION_FILTERS.len();
+            app.selected = 0;
+        }
+        KeyCode::Char('a') => {
+            let total_agents = app.known_agents().len();
+            app.agent_idx = (app.agent_idx + 1) % (total_agents + 1);
+            app.selected = 0;
+        }
+        KeyCode::Char('/') => app.searching = true,
+        KeyCode::Char('c') => {
+            app.query.clear();
+            app.action_idx = 0;
+            app.agent_idx = 0;
+            app.selected = 0;
+        }
+        KeyCode::Down | KeyCode::Char('j') if count > 0 => {
+            app.selected = app.selected.saturating_add(1).min(count - 1);
+        }
+        KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
+        KeyCode::PageDown if count > 0 => {
+            app.selected = app.selected.saturating_add(10).min(count - 1);
+        }
+        KeyCode::PageUp => app.selected = app.selected.saturating_sub(10),
+        KeyCode::End | KeyCode::Char('G') if count > 0 => app.selected = count - 1,
+        KeyCode::Home | KeyCode::Char('g') => app.selected = 0,
+        _ => {}
+    }
+}
+
+fn handle_tokens_key(code: KeyCode, app: &mut AppState) {
+    let agent_count = traffic::summarize_by_agent(&app.windowed_traffic()).len();
+    let req_count = app.visible_traffic().len();
+    match code {
+        KeyCode::Left | KeyCode::Char('h') => app.token_pane_right = false,
+        KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => app.token_pane_right = true,
+        KeyCode::Char('w') => {
+            app.token_window = app.token_window.next();
+            app.token_agent_idx = 0;
+            app.token_row_idx = 0;
+        }
+        KeyCode::Char('b') => {
+            app.token_bg_only = !app.token_bg_only;
+            app.token_agent_idx = 0;
+            app.token_row_idx = 0;
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            if app.token_pane_right {
+                if req_count > 0 {
+                    app.token_row_idx = app.token_row_idx.saturating_add(1).min(req_count - 1);
+                }
+            } else {
+                app.token_agent_idx = app.token_agent_idx.saturating_add(1).min(agent_count);
+                app.token_row_idx = 0;
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            if app.token_pane_right {
+                app.token_row_idx = app.token_row_idx.saturating_sub(1);
+            } else {
+                app.token_agent_idx = app.token_agent_idx.saturating_sub(1);
+                app.token_row_idx = 0;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_settings_key(code: KeyCode, app: &mut AppState) {
+    let max_idx = tui_views::SETTING_LABELS.len() - 1;
+    match code {
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.settings_idx = app.settings_idx.saturating_add(1).min(max_idx);
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.settings_idx = app.settings_idx.saturating_sub(1);
+        }
+        KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter | KeyCode::Char(' ') => {
+            app.adjust_setting(true);
+        }
+        KeyCode::Left | KeyCode::Char('h') => app.adjust_setting(false),
+        KeyCode::Char('s') => app.save_settings(),
+        _ => {}
     }
 }
 
@@ -373,7 +684,7 @@ fn action_style(action: &str) -> Style {
     }
 }
 
-fn agent_style(agent: &str) -> Style {
+pub fn agent_style(agent: &str) -> Style {
     match agent {
         "claude" => Style::default()
             .fg(Color::Cyan)
@@ -386,6 +697,9 @@ fn agent_style(agent: &str) -> Style {
             .add_modifier(Modifier::BOLD),
         "windsurf" => Style::default()
             .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
+        "deepseek" | "ollama" | "qwen" | "llama" => Style::default()
+            .fg(Color::LightMagenta)
             .add_modifier(Modifier::BOLD),
         "mcp-proxy" => Style::default().fg(Color::LightGreen),
         "shell-wrap" => Style::default().fg(Color::Yellow),
@@ -406,20 +720,41 @@ fn ascii_meter(count: usize, total: usize, width: usize) -> String {
 }
 
 fn draw(frame: &mut Frame, app: &AppState) {
+    let root = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1), // tab bar
+            Constraint::Min(10),   // active tab body
+            Constraint::Length(1), // keybinding footer
+        ])
+        .split(frame.area());
+
+    tui_views::draw_tab_bar(frame, root[0], app);
+    match app.tab {
+        Tab::Guard => draw_guard_tab(frame, root[1], app),
+        Tab::Tokens => tui_views::draw_tokens_tab(frame, root[1], app),
+        Tab::Settings => tui_views::draw_settings_tab(frame, root[1], app),
+    }
+    draw_footer(frame, root[2], app);
+
+    if app.show_about {
+        tui_views::draw_about_modal(frame);
+    }
+}
+
+fn draw_guard_tab(frame: &mut Frame, area: Rect, app: &AppState) {
     let layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(7), // htop-style telemetry header
+            Constraint::Length(7), // telemetry header
             Constraint::Min(8),    // live event table
             Constraint::Length(5), // selected entry detail
-            Constraint::Length(1), // htop keybinding footer
         ])
-        .split(frame.area());
+        .split(area);
 
     draw_header(frame, layout[0], app);
     draw_table(frame, layout[1], app);
     draw_detail(frame, layout[2], app);
-    draw_footer(frame, layout[3], app);
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
@@ -535,7 +870,6 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
         cols[0],
     );
 
-    // Center panel: per-provider breakdown
     let mut by_agent: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for e in &app.entries {
         let stat = by_agent.entry(e.agent.as_str()).or_insert((0, 0));
@@ -572,12 +906,11 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
         Paragraph::new(provider_lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" by agent / provider "),
+                .title(" by agent / model "),
         ),
         cols[1],
     );
 
-    // Right panel: connectors + MCP shield status
     let mut conn_lines: Vec<Line> = app
         .meta
         .connectors
@@ -659,7 +992,6 @@ fn draw_table(frame: &mut Frame, area: Rect, app: &AppState) {
         .iter()
         .map(|entry| {
             let full_ts = audit::format_ts(entry.ts);
-            // Compact `MM-DD HH:MM:SS` keeps narrow terminals readable while detail shows full context.
             let short_ts = full_ts.get(5..19).unwrap_or(&full_ts).to_string();
             let ms = entry
                 .latency_ms
@@ -726,16 +1058,37 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &AppState) {
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let keys = [
-        ("j/k", "Move"),
-        ("f", "Action"),
-        ("a", "Agent"),
-        ("/", "Search"),
-        ("p", if app.paused { "Resume" } else { "Pause" }),
-        ("r", "Reload"),
-        ("c", "Clear"),
-        ("q", "Quit"),
-    ];
+    let keys: Vec<(&str, &str)> = match app.tab {
+        Tab::Guard => vec![
+            ("1-3", "Tabs"),
+            ("j/k", "Move"),
+            ("f", "Action"),
+            ("a", "Agent"),
+            ("/", "Search"),
+            ("p", if app.paused { "Resume" } else { "Pause" }),
+            ("r", "Reload"),
+            ("?", "About"),
+            ("q", "Quit"),
+        ],
+        Tab::Tokens => vec![
+            ("1-3", "Tabs"),
+            ("h/l", "Pane"),
+            ("j/k", "Move"),
+            ("w", "Window"),
+            ("b", "BG-only"),
+            ("r", "Reload"),
+            ("?", "About"),
+            ("q", "Quit"),
+        ],
+        Tab::Settings => vec![
+            ("1-3", "Tabs"),
+            ("j/k", "Select"),
+            ("←/→", "Adjust"),
+            ("s", "Save"),
+            ("?", "About"),
+            ("q", "Quit"),
+        ],
+    };
     let mut spans = Vec::new();
     for (k, label) in keys {
         spans.push(Span::styled(
@@ -824,8 +1177,11 @@ mod tests {
                     command: "ls -la".to_string(),
                 },
             ],
+            Vec::new(),
             test_meta(),
-            None,
+            PathBuf::from("nonexistent.yaml"),
+            Config::default(),
+            Tab::Guard,
         );
         app.action_idx = 1; // block
         assert_eq!(app.visible().len(), 1);
@@ -837,5 +1193,26 @@ mod tests {
         app.query = "bash".to_string();
         assert_eq!(app.visible().len(), 1);
         assert_eq!(app.visible()[0].agent, "claude");
+    }
+
+    #[test]
+    fn settings_adjustment_cycles_and_respects_lock() {
+        let mut app = AppState::new(
+            Vec::new(),
+            Vec::new(),
+            test_meta(),
+            PathBuf::from("nonexistent.yaml"),
+            Config::default(),
+            Tab::Settings,
+        );
+        app.settings_idx = 0; // mode
+        app.adjust_setting(true);
+        assert_eq!(app.config.mode, Mode::Observe);
+        assert!(app.settings_dirty);
+
+        app.policy_locked = true;
+        app.adjust_setting(true);
+        // Must remain unchanged when OS-locked.
+        assert_eq!(app.config.mode, Mode::Observe);
     }
 }

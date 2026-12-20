@@ -4,14 +4,18 @@ mod ast;
 mod audit;
 mod config;
 mod connectors;
+mod lock;
 mod mcp;
 mod mcp_wrap;
 mod packs;
 mod policy;
 mod protocol;
+mod proxy;
 mod scan;
 mod shell;
+mod traffic;
 mod tui;
+mod tui_views;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -182,8 +186,39 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Browse the audit log in an interactive terminal UI
-    Tui,
+    /// Lock agent-gate.yaml (and optionally hook configs with --all) at the OS level
+    Lock {
+        /// Also lock detected agent hook configuration files
+        #[arg(long)]
+        all: bool,
+    },
+    /// Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all)
+    Unlock {
+        /// Also unlock detected agent hook configuration files
+        #[arg(long)]
+        all: bool,
+    },
+    /// Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts
+    Proxy {
+        /// Loopback host to bind (must be 127.0.0.1, localhost, or ::1)
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Local port to listen on
+        #[arg(long, default_value_t = 4318)]
+        port: u16,
+        /// Optional default upstream base URL (e.g. https://api.deepseek.com or http://127.0.0.1:1234)
+        #[arg(long)]
+        upstream: Option<String>,
+        /// Optional default agent label when caller omits x-agent-gate-agent
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings)
+    Tui {
+        /// Initial tab: guard, tokens, or settings
+        #[arg(long, default_value = "guard")]
+        tab: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -279,7 +314,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::McpProxy { command } => mcp::run(&policy_path, &command),
         Command::Wrap { command } => shell::run_wrap(&policy_path, &command),
         Command::Shell { args } => shell::run_shell(&policy_path, &args),
-        Command::Tui => run_tui(&policy_path),
+        Command::Lock { all } => {
+            let cfg = load_config(&policy_path).ok();
+            lock::run_lock(&policy_path, cfg.as_ref(), all)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Unlock { all } => {
+            let cfg = load_config(&policy_path).ok();
+            lock::run_unlock(&policy_path, cfg.as_ref(), all)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Proxy {
+            host,
+            port,
+            upstream,
+            agent,
+        } => {
+            let cfg = load_config(&policy_path).unwrap_or_default();
+            proxy::run(
+                &policy_path,
+                &cfg,
+                proxy::ProxyOptions {
+                    host,
+                    port,
+                    upstream,
+                    agent,
+                },
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Tui { tab } => run_tui(&policy_path, &tab),
     }
 }
 
@@ -693,7 +757,7 @@ fn run_logs(
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_tui(policy_path: &Path) -> Result<ExitCode> {
+fn run_tui(policy_path: &Path, initial_tab: &str) -> Result<ExitCode> {
     let config = load_config(policy_path).ok();
     let audit_path = audit::resolve_path(
         &config
@@ -701,7 +765,7 @@ fn run_tui(policy_path: &Path) -> Result<ExitCode> {
             .map(|c| c.audit.path.clone())
             .unwrap_or_else(|| Config::default().audit.path),
     );
-    tui::run(&audit_path, config.as_ref())?;
+    tui::run(policy_path, &audit_path, config, initial_tab)?;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -79,14 +79,29 @@ pub fn run_wrap(policy_path: &Path, command: &[String]) -> Result<ExitCode> {
     } else {
         policy_path.to_path_buf()
     };
+    let wrapped_agent = std::env::var("AGENT_GATE_AGENT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| wrapped_agent_name(&command[0]));
     let status = ProcessCommand::new(&command[0])
         .args(&command[1..])
         .env("SHELL", &wrapper)
         .env("AGENT_GATE_REAL_SHELL", &real_shell)
         .env("AGENT_GATE_POLICY", &policy_abs)
+        .env("AGENT_GATE_AGENT", &wrapped_agent)
         .status()
         .with_context(|| format!("cannot start agent command: {}", command[0]))?;
     Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+}
+
+/// Derive a clean agent identifier from the wrapped executable path (e.g. `/usr/bin/aider` -> `aider`).
+pub fn wrapped_agent_name(program: &str) -> String {
+    Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "shell-wrap".to_string())
 }
 
 pub fn run_shell(policy_path: &Path, args: &[String]) -> Result<ExitCode> {
@@ -110,12 +125,17 @@ pub fn run_shell(policy_path: &Path, args: &[String]) -> Result<ExitCode> {
         let evaluation =
             crate::evaluate_command(&config, &compiled, policy_path, &command, Some("shell"));
         let elapsed_ms = started.elapsed().as_millis() as u64;
+        let agent_name = std::env::var("AGENT_GATE_AGENT")
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "shell-wrap".to_string());
         let record = audit::Record {
             ts: audit::now_unix(),
             action: evaluation.action.as_str().to_string(),
             mode: config.mode.as_str().to_string(),
             source: Some("shell".to_string()),
-            agent: Some("shell-wrap".to_string()),
+            agent: Some(agent_name),
             tool: Some("shell".to_string()),
             latency_ms: Some(elapsed_ms),
             rule: evaluation.rule.clone(),

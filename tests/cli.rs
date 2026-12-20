@@ -703,3 +703,98 @@ fn setup_supports_custom_yaml_connector_and_env_command() {
 
     let _ = fs::remove_dir_all(&fake_home);
 }
+
+#[test]
+fn lock_unlock_cli_and_self_protect_blocks_unlock() {
+    let dir = temp_dir("lock-unlock");
+    let pol = policy(&dir, "enforce", BLOCK_RM);
+
+    let lock_out = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "lock"])
+        .output()
+        .unwrap();
+    assert!(
+        lock_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&lock_out.stderr)
+    );
+    assert!(fs::write(&pol, "mode: observe\n").is_err());
+
+    // AI attempting to run `agent-gate unlock` must be blocked by built-in self-protect.
+    let unlock_eval = Command::new(bin())
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "eval",
+            "agent-gate unlock",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(unlock_eval.status.code(), Some(2));
+    let eval_out = String::from_utf8_lossy(&unlock_eval.stdout);
+    assert!(eval_out.contains("self-protect"), "stdout: {eval_out}");
+
+    let unlock_out = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "unlock"])
+        .output()
+        .unwrap();
+    assert!(
+        unlock_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&unlock_out.stderr)
+    );
+    fs::write(&pol, "mode: observe\n").unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn universal_identity_detects_local_model_and_strict_blocks_env_read() {
+    let dir = temp_dir("model-and-env");
+    let pol = dir.join("strict.yaml");
+    let init = Command::new(bin())
+        .args([
+            "init",
+            "--pack",
+            "strict",
+            "--mode",
+            "enforce",
+            "--output",
+            pol.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    // Redirect audit log inside temp dir so test is isolated.
+    let audit_file = dir.join("audit.jsonl");
+    let updated = fs::read_to_string(&pol).unwrap().replace(
+        "~/.local/share/agent-gate/audit.jsonl",
+        &audit_file.to_string_lossy().replace('\\', "/"),
+    );
+    fs::write(&pol, updated).unwrap();
+
+    // Unknown local LLM caller sends `model: deepseek-r1` trying to Read `.env` -> blocked + logged as `deepseek`.
+    let blocked = hook(
+        &pol,
+        r#"{"model":"deepseek/deepseek-r1:latest","tool_name":"Read","tool_input":{"file_path":"/app/.env"}}"#,
+    );
+    assert_eq!(blocked.status.code(), Some(2));
+
+    // Reading `.env.example` must still be allowed.
+    let allowed = hook(
+        &pol,
+        r#"{"model":"deepseek/deepseek-r1:latest","tool_name":"Read","tool_input":{"file_path":"/app/.env.example"}}"#,
+    );
+    assert_eq!(allowed.status.code(), Some(0));
+
+    let log_text = fs::read_to_string(&audit_file).unwrap();
+    assert!(
+        log_text.contains("\"agent\":\"deepseek\""),
+        "log: {log_text}"
+    );
+    assert!(
+        log_text.contains("\"rule\":\"block-read-env\""),
+        "log: {log_text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

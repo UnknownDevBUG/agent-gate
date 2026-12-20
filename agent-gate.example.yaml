@@ -37,6 +37,14 @@ format: auto
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30
+  max_mb: 20
+
+# Optional background traffic & token monitor settings (`agent-gate proxy` / `agent-gate tui`).
+traffic:
+  path: ~/.local/share/agent-gate/traffic.jsonl
+  max_days: 14
+  max_mb: 20
+  idle_mins: 5
 
 # Out-of-band approval for `ask` rules (optional).
 # Without this block, `ask` = block (fail closed).

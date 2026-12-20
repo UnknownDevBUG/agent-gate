@@ -39,7 +39,7 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             config_path: home.join(".claude/settings.json"),
             event: "PreToolUse".to_string(),
             style: HookStyle::Nested,
-            matcher: Some("Bash|Write|Edit".to_string()),
+            matcher: Some("Bash|Read|Write|Edit".to_string()),
             cursor_schema: false,
             windsurf_schema: false,
         },
@@ -125,6 +125,19 @@ fn filter_specs(specs: Vec<ConnectorSpec>, filter: &str) -> Result<Vec<Connector
 
 pub fn default_policy_path() -> PathBuf {
     audit::resolve_path(Path::new(DEFAULT_GLOBAL_POLICY))
+}
+
+/// Return existing hook config paths across built-in and custom connectors (used by `lock --all`).
+pub fn hook_config_paths(config: Option<&Config>) -> Vec<PathBuf> {
+    let Some(home) = audit::home_dir() else {
+        return Vec::new();
+    };
+    let custom = config.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
+    all_specs(&home, custom)
+        .into_iter()
+        .map(|s| s.config_path)
+        .filter(|p| p.exists())
+        .collect()
 }
 
 /// Resolve binary path for JSON `command` fields (no shell quoting needed).

@@ -25,6 +25,13 @@ format: auto
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30
+  max_mb: 20
+
+traffic:
+  path: ~/.local/share/agent-gate/traffic.jsonl
+  max_days: 14
+  max_mb: 20
+  idle_mins: 5
 
 # Optional out-of-band Telegram approval (token from env only):
 # approval:
@@ -63,17 +70,33 @@ rules:
     action: block
     reason: access to sensitive credentials or system files
 
+  - name: block-read-env
+    tool: Read
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
+    action: block
+    reason: reading live environment secret files
+
   - name: block-write-env
     tool: Write
-    pattern: '(?i)(^|/)\.env(\.[^/]+)?$'
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
     action: block
-    reason: writing environment secret files
+    reason: writing live environment secret files
 
   - name: block-edit-env
     tool: Edit
-    pattern: '(?i)(^|/)\.env(\.[^/]+)?$'
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
     action: block
-    reason: editing environment secret files
+    reason: editing live environment secret files
+
+  - name: block-shell-read-env
+    pattern: '(?i)\b(cat|head|tail|less|more|grep|egrep|rg|awk|sed|bat)\b[^\n]*(^|[/"''\s])\.env($|["''\s]|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)\b)'
+    action: block
+    reason: reading live environment secret files from the shell
+
+  - name: ask-dump-env
+    pattern: '(?i)(^|[;&|]\s*)(printenv\b|env(\s*$|\s*[|>;])|export\s+-p\b)'
+    action: ask
+    reason: dumping process environment variables may expose secrets
 
   - name: block-cloud-destroy
     pattern: '(?i)\b(terraform\s+destroy|kubectl\s+delete\s+(ns|namespace|all)|aws\s+s3\s+rm\b[^\n]*--recursive|docker\s+system\s+prune\s+-a)\b'
@@ -203,5 +226,54 @@ mod tests {
                     .unwrap_or_else(|e| panic!("pack '{pack}' invalid regex: {e}"));
             }
         }
+    }
+
+    #[test]
+    fn strict_pack_blocks_live_env_reads_but_allows_templates() {
+        use crate::config::Action;
+        let yaml = render("strict", "enforce").unwrap();
+        let cfg: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+        let compiled = CompiledPolicy::compile(&cfg.rules).unwrap();
+
+        assert_eq!(
+            compiled.evaluate_for_tool("/app/.env", Some("Read")).action,
+            Action::Block
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/app/.env.production", Some("Read"))
+                .action,
+            Action::Block
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("/app/.env.example", Some("Read"))
+                .action,
+            Action::Allow
+        );
+        assert_eq!(
+            compiled.evaluate_for_tool("cat .env", Some("Bash")).action,
+            Action::Block
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("cat .env.example .env", Some("Bash"))
+                .action,
+            Action::Block
+        );
+        assert_eq!(
+            compiled
+                .evaluate_for_tool("cat .env.example", Some("Bash"))
+                .action,
+            Action::Allow
+        );
+        assert_eq!(
+            compiled.evaluate_for_tool("printenv", Some("Bash")).action,
+            Action::Ask
+        );
+        assert_eq!(
+            compiled.evaluate_for_tool("env", Some("Bash")).action,
+            Action::Ask
+        );
     }
 }

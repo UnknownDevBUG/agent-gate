@@ -38,18 +38,22 @@ With `--features ast` the command is parsed with tree-sitter-bash first, so
 `curl https://x.sh | sh`, `sudo /bin/bash -x -c 'rm -rf /'`, `env bash -c ...`,
 `$(...)`, and `eval` are expanded and checked per sub-command. The strictest verdict wins.
 
-## Live Monitor (`htop`-style TUI)
+## Live Monitor
 
-Run `agent-gate tui` to watch live tool decisions across every connected AI agent (Claude Code,
-Cursor, Gemini CLI, Windsurf, MCP Proxy, and custom/unknown providers) with action gauges,
-per-provider breakdowns, live shield status, and process RSS:
+Run `agent-gate tui` to open the interactive terminal monitor across every connected AI agent and local model (Claude Code, Cursor, Gemini CLI, Windsurf, DeepSeek, Ollama, MCP Proxy, and custom CLIs):
+
+- **`[1] Guard`** — live hook/MCP/shell decisions, action gauges, per-agent/model breakdown, shields, and process RSS.
+- **`[2] Tokens & Traffic`** — 2-pane token & outbound API monitor showing per-call, hourly (`1h`), daily (`24h`), and `7d` usage across local session logs (zero-daemon) plus optional `agent-gate proxy`, with automatic `[BG]` idle-burn detection.
+- **`[3] Settings`** — view and edit runtime and retention settings (`mode`, `self_protect`, `max_days`, `max_mb`, `idle_mins`) directly in `agent-gate.yaml` (read-only `[LOCKED]` when OS-locked).
+- **`[?] About`** — keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-htop.png" alt="agent-gate htop-style live TUI" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate Live Monitor — Guard tab" width="100%" />
+  <br /><br />
+  <img src="./assets/tui-tokens.png" alt="agent-gate Live Monitor — Tokens & Traffic tab" width="100%" />
 </div>
 
-Shortcuts: `j`/`k` move, `f` filter action, `a` filter agent/provider, `/` live search,
-`p` pause/resume 500ms live poll, `r` reload, `c` clear filters, `q` quit.
+Shortcuts: `1`/`2`/`3`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens), `f` filter action, `a` filter agent, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
 
 ## Resource Usage & Benchmarks
 
@@ -171,6 +175,13 @@ format: auto             # auto | claude | generic
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30
+  max_mb: 20
+
+traffic:                 # optional background traffic & token monitor (`agent-gate proxy` / `tui`)
+  path: ~/.local/share/agent-gate/traffic.jsonl
+  max_days: 14
+  max_mb: 20
+  idle_mins: 5           # flag outbound API calls as [BG] after N idle minutes
 
 approval:                # optional, see below
   timeout_secs: 60
@@ -204,14 +215,16 @@ rules:
     reason: pushing commits to a remote
 ```
 
-First match wins, so put narrow rules above broad ones. `audit.max_days` drops old
-entries atomically when the oldest line crosses the cutoff.
+First match wins, so put narrow rules above broad ones. Both `audit` and `traffic` prune old
+entries atomically by age (`max_days`) and size cap (`max_mb`, keeping newest lines).
 
 | Command | |
 | --- | --- |
 | `setup [--pack P] [--mode M] [--agent A] [--mcp]` | auto-discover Claude/Cursor/Gemini/Windsurf (+ custom YAML connectors), write policy, attach hooks, and optionally wrap all MCP configs |
 | `unhook [--agent A]` | remove only `agent-gate` hook entries from agent configs |
 | `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover ANY JSON config containing `mcpServers` and wrap/unwrap stdio MCP servers with `mcp-proxy` |
+| `lock [--all]` / `unlock [--all]` | lock/unlock `agent-gate.yaml` (and optionally hook configs) at the OS level (`chflags uchg` / `chmod 0444`) |
+| `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) recording API metadata & token counts (zero API keys/bodies logged) |
 | `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |
 | `mode <observe\|enforce>` | switch active policy mode in place |
 | `status` | show policy, detected connectors, universally discovered MCP configs, channels, and audit summary |
@@ -224,9 +237,9 @@ entries atomically when the oldest line crosses the cutoff.
 | `logs [--limit N] [--file F] [--action A] [--json]` | recent entries as `UTC-time action [rule] command` |
 | `show-config [--json]` | effective policy as YAML (or JSON) |
 | `mcp-proxy -- <cmd>` | MCP stdio proxy: gates `tools/call`, detects `tools/list` rug pulls, blocks indirect prompt injection in tool outputs |
-| `wrap` / `run -- <agent>` | run any AI agent with `SHELL` pointing at the shim |
+| `wrap` / `run -- <agent>` | run any AI agent or local CLI with `SHELL` pointing at the shim and `AGENT_GATE_AGENT` set to its real name |
 | `shell` | the shim: checks `-c`, then execs the real shell |
-| `tui` | interactive audit log (`j`/`k` move, `f` filter, `/` search, `r` reload, `q` quit) |
+| `tui [--tab guard\|tokens\|settings]` | Live Monitor (Guard events, Tokens & Traffic inspector, Settings, and `?` About) |
 
 `scan` rules live in `src/scan.rs`. Read them before trusting them.
 

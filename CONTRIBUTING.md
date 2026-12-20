@@ -47,13 +47,17 @@ cargo test --features ast
 | `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, built-in `self_protect`, rule linter |
 | `src/protocol.rs` | universal payload auto-extraction and native Claude/Cursor/Gemini/Generic formatting |
 | `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
+| `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
 | `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
+| `src/proxy.rs` | opt-in loopback reverse proxy (`agent-gate proxy`) for metadata & token logging |
 | `src/shell.rs` | `wrap` and `shell` shim |
 | `src/ast.rs` | shell AST expansion (`ast` feature) |
 | `src/approval.rs` | Telegram approval, fails closed |
-| `src/audit.rs` | audit JSONL, redaction, pruning |
+| `src/audit.rs` | audit JSONL, redaction, age + size pruning |
 | `src/scan.rs` | pre-install scanner for `SKILL.md` and MCP configs |
-| `src/tui.rs` | audit log TUI |
+| `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
+| `src/tui.rs` | Live Monitor event loop & Guard tab |
+| `src/tui_views.rs` | Live Monitor Tokens & Traffic tab, Settings tab, and Help & About modal |
 
 ## Branch Protection & Review
 

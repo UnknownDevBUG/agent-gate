@@ -95,33 +95,66 @@ pub fn append(config: &AuditConfig, record: &Record) -> Result<()> {
     let line = serde_json::to_string(record)?;
     writeln!(file, "{line}")
         .with_context(|| format!("cannot write audit log {}", path.display()))?;
-    prune(&path, config.max_days)?;
+    prune_jsonl(&path, config.max_days, config.max_mb)?;
     Ok(())
 }
 
-/// Drop audit entries older than `max_days`. `0` disables pruning.
-/// Checks the first line first (O(1) fast path) and rewrites atomically when pruning is needed.
-pub fn prune(path: &Path, max_days: u32) -> Result<()> {
-    if max_days == 0 || !path.exists() {
+/// Drop JSONL entries older than `max_days` and trim oldest lines when file exceeds `max_mb` MiB.
+/// `0` disables either limit. Fast-paths via metadata + first-line check, then rewrites atomically.
+pub fn prune_jsonl(path: &Path, max_days: u32, max_mb: u32) -> Result<()> {
+    let max_bytes = u64::from(max_mb) * 1024 * 1024;
+    prune_jsonl_bytes(path, max_days, max_bytes)
+}
+
+pub fn prune_jsonl_bytes(path: &Path, max_days: u32, max_bytes: u64) -> Result<()> {
+    if (max_days == 0 && max_bytes == 0) || !path.exists() {
         return Ok(());
     }
-    let cutoff = now_unix().saturating_sub(u64::from(max_days) * 86_400);
-    if !needs_prune(path, cutoff)? {
+    let over_size = max_bytes > 0
+        && fs::metadata(path)
+            .map(|m| m.len() > max_bytes)
+            .unwrap_or(false);
+    let cutoff = if max_days > 0 {
+        Some(now_unix().saturating_sub(u64::from(max_days) * 86_400))
+    } else {
+        None
+    };
+    let over_age = match cutoff {
+        Some(c) => needs_prune(path, c)?,
+        None => false,
+    };
+    if !over_size && !over_age {
         return Ok(());
     }
 
-    let content = fs::read_to_string(path)
-        .with_context(|| format!("cannot read audit log {}", path.display()))?;
+    let content =
+        fs::read_to_string(path).with_context(|| format!("cannot read log {}", path.display()))?;
     let lines: Vec<&str> = content
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    let kept: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| line_ts(line).map(|ts| ts >= cutoff).unwrap_or(true))
-        .collect();
-    if kept.len() == lines.len() {
+    let mut kept: Vec<&str> = match cutoff {
+        Some(c) => lines
+            .iter()
+            .copied()
+            .filter(|line| line_ts(line).map(|ts| ts >= c).unwrap_or(true))
+            .collect(),
+        None => lines.clone(),
+    };
+
+    if max_bytes > 0 {
+        let mut total_bytes: u64 = kept.iter().map(|l| l.len() as u64 + 1).sum();
+        if total_bytes > max_bytes {
+            let mut drop_n = 0;
+            while drop_n + 1 < kept.len() && total_bytes > max_bytes {
+                total_bytes = total_bytes.saturating_sub(kept[drop_n].len() as u64 + 1);
+                drop_n += 1;
+            }
+            kept.drain(0..drop_n);
+        }
+    }
+
+    if kept.len() == lines.len() && !over_size {
         return Ok(());
     }
 
@@ -130,7 +163,7 @@ pub fn prune(path: &Path, max_days: u32) -> Result<()> {
         rewritten.push('\n');
     }
     atomic_write(path, rewritten.as_bytes())
-        .with_context(|| format!("cannot rewrite audit log {}", path.display()))?;
+        .with_context(|| format!("cannot rewrite log {}", path.display()))?;
     Ok(())
 }
 
@@ -294,21 +327,31 @@ mod tests {
     }
 
     #[test]
-    fn prune_drops_old_entries_and_keeps_recent() {
+    fn prune_drops_old_entries_and_caps_size() {
         let path = temp_file("prune.jsonl");
         let now = now_unix();
         let old = format!("{{\"ts\":{},\"action\":\"allow\"}}", now - 10 * 86_400);
         let new = format!("{{\"ts\":{now},\"action\":\"block\"}}");
         fs::write(&path, format!("{old}\n{new}\n")).unwrap();
 
-        prune(&path, 30).unwrap();
+        prune_jsonl(&path, 30, 0).unwrap();
         let kept = fs::read_to_string(&path).unwrap();
         assert_eq!(kept.lines().count(), 2);
 
-        prune(&path, 5).unwrap();
+        prune_jsonl(&path, 5, 0).unwrap();
         let kept = fs::read_to_string(&path).unwrap();
         assert_eq!(kept.lines().count(), 1);
         assert!(kept.contains("block"));
+
+        // Size cap keeps only the newest entries that fit.
+        let e1 = format!("{{\"ts\":{now},\"action\":\"allow\",\"command\":\"first-entry\"}}");
+        let e2 = format!("{{\"ts\":{now},\"action\":\"block\",\"command\":\"second-entry\"}}");
+        let e3 = format!("{{\"ts\":{now},\"action\":\"block\",\"command\":\"third-entry\"}}");
+        fs::write(&path, format!("{e1}\n{e2}\n{e3}\n")).unwrap();
+        prune_jsonl_bytes(&path, 0, (e3.len() + 4) as u64).unwrap();
+        let kept = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.lines().count(), 1);
+        assert!(kept.contains("third-entry"));
 
         let _ = fs::remove_file(&path);
     }

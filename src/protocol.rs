@@ -188,12 +188,19 @@ pub fn resolve_format(format: Format, payload: &Value) -> Format {
     }
 }
 
-/// Best-effort detection of which AI coding agent sent this hook payload (for audit & TUI).
+/// Best-effort detection of which AI agent or local model sent this hook payload (for audit & TUI).
 pub fn detect_agent(payload: &Value, resolved_format: Format) -> String {
+    if let Ok(env_agent) = std::env::var("AGENT_GATE_AGENT") {
+        let trimmed = env_agent.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_ascii_lowercase();
+        }
+    }
     if let Some(vendor) = payload
         .get("vendor")
         .or_else(|| payload.get("provider"))
         .or_else(|| payload.get("agent"))
+        .or_else(|| payload.get("client"))
         .and_then(Value::as_str)
     {
         let trimmed = vendor.trim();
@@ -211,8 +218,49 @@ pub fn detect_agent(payload: &Value, resolved_format: Format) -> String {
         Format::Claude => "claude".to_string(),
         Format::Cursor => "cursor".to_string(),
         Format::Gemini => "gemini".to_string(),
-        Format::Generic | Format::Auto => "generic".to_string(),
+        Format::Generic | Format::Auto => {
+            if let Some(model) = payload.get("model").and_then(Value::as_str) {
+                let normalized = normalize_model_label(model);
+                if !normalized.is_empty() {
+                    return normalized;
+                }
+            }
+            "generic".to_string()
+        }
     }
+}
+
+/// Normalize a model string like `deepseek/deepseek-r1:latest` or `qwen2.5-coder:32b`
+/// into a short lowercase label for audit & TUI display.
+pub fn normalize_model_label(model: &str) -> String {
+    let trimmed = model.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let without_org = trimmed.rsplit('/').next().unwrap_or(&trimmed);
+    let base = without_org.split(':').next().unwrap_or(without_org);
+    for prefix in [
+        "deepseek",
+        "qwen",
+        "llama",
+        "mistral",
+        "mixtral",
+        "gemma",
+        "phi",
+        "codellama",
+        "ollama",
+        "claude",
+        "gemini",
+        "gpt",
+        "o1",
+        "o3",
+        "o4",
+    ] {
+        if base.starts_with(prefix) {
+            return prefix.to_string();
+        }
+    }
+    base.chars().take(16).collect()
 }
 
 pub fn format_reason(action: Action, command: Option<&str>, evaluation: &Evaluation) -> String {

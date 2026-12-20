@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- **Hybrid Background Traffic & Token Monitor (`src/traffic.rs`, `src/proxy.rs`, `src/tui_views.rs`):**
+  - Zero-daemon local session log reader (`~/.claude/projects/**/*.jsonl`, `~/.codex/sessions/**/*.jsonl`) loaded automatically in Live Monitor with `0 MB` idle footprint.
+  - Opt-in local reverse proxy (`agent-gate proxy --port 4318`) bound strictly to `127.0.0.1` using Rust stdlib + `ureq` (zero new crates, zero root-CA MITM). Routes Anthropic, OpenAI-compatible (DeepSeek, OpenRouter, Groq, LM Studio), Ollama, and Gemini, parses JSON and SSE token usage, and never logs auth headers or prompt/response bodies.
+  - Automatic `[BG]` idle-burn tagging when outbound API calls fire after `traffic.idle_mins` (default `5` minutes) of user inactivity, with `1h` / `24h` / `7d` token summaries.
+- **3-Tab Live Monitor (`agent-gate tui`):**
+  - `[1] Guard`, `[2] Tokens & Traffic` (2-pane agent/app totals + request feed), `[3] Settings` (live editing of `mode`, `self_protect`, retention caps, and `idle_mins` with OS-lock awareness), and `[?]` Help & About overlay.
+- **OS-Level Policy Lock (`src/lock.rs`):**
+  - `agent-gate lock [--all]` and `unlock [--all]` apply `chflags uchg` (macOS) / `chmod 0444` (Linux) without `sudo`; built-in `self_protect` now also blocks AI attempts to execute `agent-gate unlock`.
+- **Log Size Caps & Retention (`audit.max_mb`, `traffic.max_days`, `traffic.max_mb`):**
+  - Atomic oldest-line pruning by both age and MiB size cap for both `audit.jsonl` and `traffic.jsonl`.
+- **Universal Agent & Local Model Identity (`src/shell.rs`, `src/protocol.rs`):**
+  - `wrap` / `run` propagate `AGENT_GATE_AGENT=<binary>` so wrapped CLIs (`aider`, `deepseek`, `ollama`, etc.) log under their real name instead of `shell-wrap`; `detect_agent` also reads `AGENT_GATE_AGENT` and normalizes JSON `model` fields.
+- **Strict Secret-Exfiltration Rules (`src/packs.rs`, `src/connectors.rs`):**
+  - `strict` pack blocks `Read`/`Write`/`Edit` and shell reads (`cat`/`head`/`tail`/`less`/`grep`/`awk`/`sed`/`bat`) on live `.env` / `.env.*` while allowing `.env.example`/`.sample`/`.template`, and asks approval on `env` / `printenv` / `export -p`. Claude Code connector now hooks `Bash|Read|Write|Edit`.
+- **Attribution & Branch Governance:**
+  - Added Apache-2.0 `NOTICE`, `.github/CODEOWNERS`, `protect-main` branch ruleset on public repo, and incremental non-force commits in `scripts/publish-public.sh`.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added

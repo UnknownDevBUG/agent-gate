@@ -111,7 +111,7 @@ pub fn check_self_protect(
     static MUTATE_CMD: OnceLock<Regex> = OnceLock::new();
 
     let disable_re = DISABLE_CMD.get_or_init(|| {
-        Regex::new(r"(?i)\bagent-gate\b[^\n]*\b(unhook|mode\s+observe)\b")
+        Regex::new(r"(?i)\bagent-gate\b[^\n]*\b(unhook|unlock|mode\s+observe)\b")
             .expect("valid self-protect disable regex")
     });
     let mutate_re = MUTATE_CMD.get_or_init(|| {

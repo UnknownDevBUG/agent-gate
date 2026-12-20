@@ -77,6 +77,9 @@ pub struct AuditConfig {
     pub path: PathBuf,
     #[serde(default = "default_max_days")]
     pub max_days: u32,
+    /// Maximum audit file size in MiB before oldest lines are dropped (`0` disables size cap).
+    #[serde(default = "default_max_mb")]
+    pub max_mb: u32,
 }
 
 fn default_audit_path() -> PathBuf {
@@ -87,11 +90,38 @@ fn default_max_days() -> u32 {
     30
 }
 
+fn default_max_mb() -> u32 {
+    20
+}
+
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
             path: default_audit_path(),
             max_days: default_max_days(),
+            max_mb: default_max_mb(),
+        }
+    }
+}
+
+/// Retention and idle-burn detection settings for `agent-gate proxy` and Token Inspector.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TrafficConfig {
+    pub path: PathBuf,
+    pub max_days: u32,
+    pub max_mb: u32,
+    /// Minutes of user/guard inactivity before an outbound API call is tagged `[BG]`.
+    pub idle_mins: u32,
+}
+
+impl Default for TrafficConfig {
+    fn default() -> Self {
+        Self {
+            path: PathBuf::from("~/.local/share/agent-gate/traffic.jsonl"),
+            max_days: 14,
+            max_mb: 20,
+            idle_mins: 5,
         }
     }
 }
@@ -123,6 +153,8 @@ pub struct Config {
     pub alerts: Option<AlertsConfig>,
     #[serde(default)]
     pub audit: AuditConfig,
+    #[serde(default)]
+    pub traffic: TrafficConfig,
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
@@ -250,6 +282,7 @@ impl Default for Config {
             approval: None,
             alerts: None,
             audit: AuditConfig::default(),
+            traffic: TrafficConfig::default(),
             rules: Vec::new(),
         }
     }
@@ -261,4 +294,98 @@ pub fn load(path: &Path) -> Result<Config> {
     let config: Config = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("invalid policy file {}", path.display()))?;
     Ok(config)
+}
+
+/// Persist core runtime settings (from TUI Settings tab) while preserving rules and structure.
+pub fn save_runtime_settings(path: &Path, config: &Config) -> Result<()> {
+    let mut doc: serde_yaml_ng::Value = if path.exists() {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("cannot read policy file {}", path.display()))?;
+        serde_yaml_ng::from_str(&raw)
+            .with_context(|| format!("invalid policy YAML {}", path.display()))?
+    } else {
+        serde_yaml_ng::to_value(config)?
+    };
+    if let Some(root) = doc.as_mapping_mut() {
+        set_map(
+            root,
+            "mode",
+            serde_yaml_ng::Value::String(config.mode.as_str().to_string()),
+        );
+        set_map(
+            root,
+            "self_protect",
+            serde_yaml_ng::Value::Bool(config.self_protect),
+        );
+
+        let audit = ensure_submap(root, "audit");
+        set_map(
+            audit,
+            "path",
+            serde_yaml_ng::Value::String(config.audit.path.to_string_lossy().into_owned()),
+        );
+        set_map(
+            audit,
+            "max_days",
+            serde_yaml_ng::Value::from(config.audit.max_days),
+        );
+        set_map(
+            audit,
+            "max_mb",
+            serde_yaml_ng::Value::from(config.audit.max_mb),
+        );
+
+        let traffic = ensure_submap(root, "traffic");
+        set_map(
+            traffic,
+            "path",
+            serde_yaml_ng::Value::String(config.traffic.path.to_string_lossy().into_owned()),
+        );
+        set_map(
+            traffic,
+            "max_days",
+            serde_yaml_ng::Value::from(config.traffic.max_days),
+        );
+        set_map(
+            traffic,
+            "max_mb",
+            serde_yaml_ng::Value::from(config.traffic.max_mb),
+        );
+        set_map(
+            traffic,
+            "idle_mins",
+            serde_yaml_ng::Value::from(config.traffic.idle_mins),
+        );
+    }
+    let rendered = serde_yaml_ng::to_string(&doc)?;
+    let _: Config = serde_yaml_ng::from_str(&rendered)
+        .context("internal error: generated policy failed validation")?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, rendered)
+        .with_context(|| format!("cannot write policy file {}", path.display()))?;
+    Ok(())
+}
+
+fn set_map(map: &mut serde_yaml_ng::Mapping, key: &str, val: serde_yaml_ng::Value) {
+    map.insert(serde_yaml_ng::Value::String(key.to_string()), val);
+}
+
+fn ensure_submap<'a>(
+    map: &'a mut serde_yaml_ng::Mapping,
+    key: &str,
+) -> &'a mut serde_yaml_ng::Mapping {
+    let k = serde_yaml_ng::Value::String(key.to_string());
+    if !map.get(&k).is_some_and(serde_yaml_ng::Value::is_mapping) {
+        map.insert(
+            k.clone(),
+            serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new()),
+        );
+    }
+    map.get_mut(&k)
+        .and_then(serde_yaml_ng::Value::as_mapping_mut)
+        .expect("inserted mapping")
 }

@@ -21,29 +21,29 @@
 <line x1="410.0" y1="272.0" x2="244.0" y2="272.0" stroke="#30363d" stroke-width="0.8"/>
 <line x1="410.0" y1="272.0" x2="292.6" y2="154.6" stroke="#30363d" stroke-width="0.8"/>
 <polygon points="410.0,170.9 464.0,218.0 533.3,272.0 509.8,371.8 410.0,403.7 363.0,319.0 316.9,272.0 297.8,159.8" fill="none" stroke="#8b949e" stroke-width="1.6" stroke-dasharray="5 4"/>
-<polygon points="410.0,123.0 527.4,154.6 555.2,272.0 521.7,383.7 410.0,435.7 330.2,351.8 250.0,272.0 299.8,161.8" fill="#58a6ff" fill-opacity="0.11" stroke="#58a6ff" stroke-width="2.2"/>
-<circle cx="410.0" cy="123.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<polygon points="410.0,112.8 527.4,154.6 567.5,272.0 525.7,387.7 410.0,436.9 327.8,354.2 248.4,272.0 299.9,161.9" fill="#58a6ff" fill-opacity="0.11" stroke="#58a6ff" stroke-width="2.2"/>
+<circle cx="410.0" cy="112.8" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
 <circle cx="527.4" cy="154.6" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="555.2" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="521.7" cy="383.7" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="410.0" cy="435.7" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="330.2" cy="351.8" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="250.0" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
-<circle cx="299.8" cy="161.8" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="567.5" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="525.7" cy="387.7" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="410.0" cy="436.9" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="327.8" cy="354.2" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="248.4" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="299.9" cy="161.9" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
 <text x="410.0" y="66.0" text-anchor="middle" class="lbl" fill="#e6edf3">10 MB Log Speed</text>
-<text x="410.0" y="81.0" text-anchor="middle" class="val" fill="#8b949e">17.1 -&gt; 11.1 ms (-35%)</text>
+<text x="410.0" y="81.0" text-anchor="middle" class="val" fill="#8b949e">17.1 -&gt; 9.8 ms (-43%)</text>
 <text x="551.4" y="136.6" text-anchor="start" class="lbl" fill="#e6edf3">Runtime Layers</text>
-<text x="551.4" y="151.6" text-anchor="start" class="val" fill="#8b949e">4 -&gt; 10 layers (10/10 ASI)</text>
+<text x="551.4" y="151.6" text-anchor="start" class="val" fill="#8b949e">4 -&gt; 11 layers (10/10 ASI)</text>
 <text x="606.0" y="270.0" text-anchor="start" class="lbl" fill="#e6edf3">AST Block p95</text>
-<text x="606.0" y="285.0" text-anchor="start" class="val" fill="#8b949e">14.1 -&gt; 11.5 ms</text>
+<text x="606.0" y="285.0" text-anchor="start" class="val" fill="#8b949e">14.1 -&gt; 10.0 ms</text>
 <text x="551.4" y="403.4" text-anchor="start" class="lbl" fill="#e6edf3">CLI Surface</text>
-<text x="551.4" y="418.4" text-anchor="start" class="val" fill="#8b949e">25 -&gt; 28 subcommands</text>
+<text x="551.4" y="418.4" text-anchor="start" class="val" fill="#8b949e">25 -&gt; 29 subcommands</text>
 <text x="410.0" y="474.0" text-anchor="middle" class="lbl" fill="#e6edf3">Test Suite</text>
-<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#8b949e">115 -&gt; 143 passing</text>
+<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#8b949e">115 -&gt; 144 passing</text>
 <text x="268.6" y="403.4" text-anchor="end" class="lbl" fill="#e6edf3">Modular Hygiene</text>
-<text x="268.6" y="418.4" text-anchor="end" class="val" fill="#8b949e">26/38 files &lt;=500 LOC</text>
+<text x="268.6" y="418.4" text-anchor="end" class="val" fill="#8b949e">28/40 files &lt;=500 LOC</text>
 <text x="214.0" y="270.0" text-anchor="end" class="lbl" fill="#e6edf3">10 MB Peak RSS</text>
-<text x="214.0" y="285.0" text-anchor="end" class="val" fill="#8b949e">18.6 -&gt; 8.0 MB (-57%)</text>
+<text x="214.0" y="285.0" text-anchor="end" class="val" fill="#8b949e">18.6 -&gt; 7.7 MB (-59%)</text>
 <text x="268.6" y="136.6" text-anchor="end" class="lbl" fill="#e6edf3">Binary Footprint</text>
-<text x="268.6" y="151.6" text-anchor="end" class="val" fill="#8b949e">4.23 -&gt; 4.52 MB (0 idle)</text>
+<text x="268.6" y="151.6" text-anchor="end" class="val" fill="#8b949e">4.23 -&gt; 4.54 MB (0 idle)</text>
 </svg>

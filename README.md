@@ -113,13 +113,13 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 <!-- BEGIN:BENCH-TABLE -->
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `11.7 ms` | `15.4 ms` | `7.9 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.9 ms` | `11.5 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `11.1 ms` | `11.7 ms` | `8.0 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
-| `hook` block (Unknown agent `auto_extract`) | `11.1 ms` | `11.8 ms` | `7.6 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `9.7 ms` | `12.6 ms` | `7.6 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `9.8 ms` | `10.0 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `9.8 ms` | `10.1 ms` | `7.7 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
+| `hook` block (Unknown agent `auto_extract`) | `9.9 ms` | `10.0 ms` | `7.6 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.52 MB`** | Single native binary (`v1.6.1`, `143` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v1.6.1`, `144` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -321,6 +321,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `logs [--limit <LIMIT>] [--file FILE] [--action <ACTION>] [--json]` | Show recent audit log entries |
 | `show-config [--json]` | Print the effective policy as YAML (or JSON with --json) |
 | `mcp-proxy -- <CMD>` | Proxy an MCP server over stdio, gate tools/call, and scan tools/list + outputs |
+| `mcp-http-proxy [--upstream URL] [--host <HOST>] [--port <PORT>]` | Proxy a remote HTTP / Streamable-HTTP / SSE MCP endpoint on loopback (`127.0.0.1`) |
 | `wrap / run [--proxy] [--broker] [--upstream <UPSTREAM>] -- <CMD>` | Run any AI agent with SHELL pointing at agent-gate (alias: `run`) |
 | `shell -- <CMD>` | Shell shim invoked via wrapped SHELL (evaluates `-c` command then execs real shell) |
 | `lockfile <action> [--file FILE] [--global] [--probe]` | Manage supply-chain lockfile (`agent-gate.lock`) pinning MCP schemas and skills (`update` or `verify`) |
@@ -372,7 +373,7 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 Planned milestones from `v2.0.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v2.0.0` (Zero-Trust runtime core):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23), on `main`), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24), on `main`), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25), on `main`), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26), on `main`), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
+- **`v2.0.0` (Zero-Trust runtime core — complete on `main`):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
 - **`v2.1.0` to `v3.0.0` (Autonomy & governance):** Autonomy Dial (`L0`–`L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
 
 ## Star History

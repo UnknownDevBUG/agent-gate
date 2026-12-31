@@ -14,6 +14,7 @@ mod lock;
 mod lockfile;
 mod mcp;
 mod mcp_extract;
+mod mcp_http;
 mod mcp_wrap;
 mod packs;
 mod policy;
@@ -240,6 +241,18 @@ enum Command {
             value_name = "CMD"
         )]
         command: Vec<String>,
+    },
+    /// Proxy a remote HTTP / Streamable-HTTP / SSE MCP endpoint on loopback (`127.0.0.1`)
+    McpHttpProxy {
+        /// Upstream remote MCP endpoint URL (e.g. https://mcp.example.com/mcp)
+        #[arg(long, value_name = "URL")]
+        upstream: String,
+        /// Loopback host to bind (must be 127.0.0.1, localhost, or ::1)
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Local port to listen on
+        #[arg(long, default_value_t = 4319)]
+        port: u16,
     },
     /// Run any AI agent with SHELL pointing at agent-gate (alias: `run`)
     #[command(visible_alias = "run")]
@@ -478,6 +491,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
         } => cli_ops::run_logs(&policy_path, limit, file, action.as_deref(), json),
         Command::ShowConfig { json } => cli_ops::run_show_config(&policy_path, json),
         Command::McpProxy { command } => mcp::run(&policy_path, &command),
+        Command::McpHttpProxy {
+            upstream,
+            host,
+            port,
+        } => {
+            mcp_http::run(
+                &policy_path,
+                &mcp_http::McpHttpOptions {
+                    host,
+                    port,
+                    upstream,
+                },
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Wrap {
             proxy,
             broker,

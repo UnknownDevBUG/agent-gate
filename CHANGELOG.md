@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Remote HTTP / Streamable-HTTP / SSE MCP Proxy (`agent-gate mcp-http-proxy --upstream <URL>`, `src/mcp_http/`, #27):**
+  - Local loopback relay (`127.0.0.1` only) routing remote MCP `tools/call` and `tools/list` JSON-RPC 2.0 traffic (both `application/json` and `text/event-stream` SSE responses, including JSON-RPC batches and `Mcp-Session-Id` taint tracking) through the same central `security::evaluate` pipeline used by stdio `mcp-proxy`. Blocks disallowed `tools/call` locally without forwarding (`-32000`), detects mid-session `tools/list` rug pulls (`mcp-rug-pull`), and strips/blocks indirect prompt injection in both JSON and live chunked SSE frames (`mcp-output-injection`).
 - **Cross-Turn Session Taint Engine (`src/taint.rs`, `src/security.rs`, `src/mcp.rs`, #25, OWASP `ASI01`/`ASI02`):**
   - Tracks file-locked, TTL-bounded taint tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` across Hook, PostToolUse, and MCP calls (`taint:` YAML config with `enabled`, `ttl_secs`, `escalation`). Escalates subsequent outbound/exec sinks (`curl`, `git push`, `WebFetch`, inline network scripts) from `allow` to `ask` (`session-taint`), or `block` (`session-taint-trifecta`) when both `UNTRUSTED_INPUT` and `SENSITIVE_READ` combine, with zero false positives on isolated or benign local commands.
 - **Supply-Chain Lockfile (`agent-gate lockfile update|verify`, `src/lockfile/`, `src/mcp.rs`, #26, OWASP `ASI04`):**

@@ -1,25 +1,58 @@
 # Usage Guide — agent-gate
 
-`agent-gate` sits between an AI coding agent and your machine. It reads a hook payload,
-evaluates rules in order (`allow` / `ask` / `block`), writes a redacted audit entry, and
-exits.
+`agent-gate` sits between an AI coding agent and your machine. It inspects tool calls, shell commands, MCP requests, and outbound API traffic against a local YAML policy, writes a redacted SHA-256 audit log, and exits.
 
-Everything is designed to **fail closed**: missing policy, invalid JSON, bad regex,
-approval error, or timeout all resolve to block.
+Every error path fails closed. A missing policy, invalid JSON, bad regex, approval timeout, or unavailable audit log (when `audit.fail_closed: true`) blocks execution.
+
+```mermaid
+flowchart LR
+    Agent["AI Coding Agent"] -->|PreToolUse / PostToolUse| Hook["agent-gate hook"]
+    Agent -->|JSON-RPC stdio| Mcp["agent-gate mcp-proxy"]
+    Agent -->|"$SHELL -c / script"| Shell["agent-gate shell"]
+    Agent -->|OS Kernel Boundary| Sbx["agent-gate sandbox"]
+    Agent -->|HTTP 127.0.0.1:4318| Prx["agent-gate proxy (DLP)"]
+    Hook --> Core["Security Pipeline + Policy + AST"]
+    Mcp --> Core
+    Shell --> Core
+    Core --> Audit["audit.jsonl (SHA-256 Chain)"]
+    Prx --> Traffic["traffic.jsonl (Tokens Only)"]
+    Audit --> Tui["agent-gate tui"]
+    Traffic --> Tui
+```
+
+---
 
 ## 1. Install
 
-**One-line installer** (macOS Apple Silicon/Intel & Linux x86_64 — downloads `--features ast`
-release binary and verifies SHA-256 checksum):
+### macOS (Apple Silicon and Intel)
+
+Run the installer script to download the release binary with `--features ast` and verify its SHA-256 checksum:
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/UnknownDevBUG/agent-gate/main/install.sh | sh
 ```
 
-**Manual from Releases** (macOS Apple Silicon/Intel, Linux x86_64, Windows x86_64):
+If `~/.local/bin` is not in your `PATH`, add it to `~/.zshrc`:
 
 ```sh
-# Verify checksum and GitHub build provenance before installing
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### Linux (`x86_64`)
+
+Run the same installer script:
+
+```sh
+curl -LsSf https://raw.githubusercontent.com/UnknownDevBUG/agent-gate/main/install.sh | sh
+```
+
+To use `agent-gate sandbox` on Linux, install `bubblewrap` (`bwrap`) through your system package manager.
+
+### Manual download and provenance verification (macOS, Linux, Windows)
+
+Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/UnknownDevBUG/agent-gate/releases):
+
+```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
 gh attestation verify agent-gate-v1.4.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
@@ -27,271 +60,329 @@ install -m 0755 agent-gate-v1.4.1-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
-**From source** (Rust 1.89+):
+> [!NOTE]
+> On Windows (`x86_64-pc-windows-msvc`), hooks, policy evaluation, AST expansion, MCP proxy, proxy DLP, audit verification, and TUI work natively. OS kernel sandboxing (`agent-gate sandbox`) is unsupported on Windows and fails closed with an explicit error.
+
+### Build from source (Rust 1.89+)
 
 ```sh
-cargo install --path . --locked                  # minimal build, no C toolchain
+cargo install --path . --locked                  # minimal build, no C compiler needed
 cargo install --path . --locked --features ast   # adds tree-sitter-bash AST expansion
 ```
 
-## 2. Five-minute automated rollout
+---
+
+## 2. Five-minute quickstart
+
+1. Discover installed agents, create `~/.config/agent-gate.yaml` (`strict` pack, `observe` mode), back up existing agent configs, and attach hooks plus MCP wrappers:
+   ```sh
+   agent-gate setup --pack strict --mcp
+   ```
+2. Verify all 8 security checks and inspect your Agent Bill of Materials:
+   ```sh
+   agent-gate doctor --bom
+   ```
+3. Review events in `agent-gate logs` or `agent-gate tui` during normal work, then switch to active blocking and lock your policy at the OS level:
+   ```sh
+   agent-gate mode enforce
+   agent-gate lock --all
+   ```
+
+> [!TIP]
+> Start in `mode: observe` for one or two days. Decisions appear in `audit.jsonl` without blocking your workflow, so you can tune rules before turning on `enforce`.
+
+---
+
+## 3. Use cases by category
+
+### Category A: Gate AI coding agents
+
+`agent-gate setup` configures built-in hooks automatically:
+
+| Agent | Hook events attached | Native response |
+| --- | --- | --- |
+| Claude Code | `PreToolUse` (`Bash\|Read\|Write\|Edit\|WebFetch`) and `PostToolUse` (`Read\|WebFetch\|Bash`) | Native JSON `ask` / `deny` (exit `0`) |
+| Cursor | `beforeShellExecution` (`failClosed: true`) | Native JSON `allow` / `ask` / `deny` (exit `0`) |
+| Gemini CLI | `BeforeTool` (`.*`) and `AfterTool` (`.*`) | Native JSON `allow` / `deny` (exit `0`) |
+| Windsurf | `pre_run_command` | Exit `2` + redacted stderr |
+| Other CLI agents / local LLMs | `agent-gate wrap -- <cmd>` or custom YAML `connectors:` | Exit `2` + redacted stderr |
+
+For any terminal agent without native hooks (Aider, Codex, DeepSeek, Ollama wrappers):
 
 ```sh
-# Auto-discovers Claude Code / Cursor / Gemini CLI, creates ~/.config/agent-gate.yaml
-# (strict pack, observe mode), backs up existing JSON configs, and injects hooks:
-agent-gate setup
-
-agent-gate status                 # inspect hooked agents, policy, and audit counts
-agent-gate scan-installed         # scan existing agent skills, hooks, and MCP configs
-agent-gate eval "rm -rf /"        # dry-run a command (exit 2)
+agent-gate wrap -- <your-agent-command>
 ```
 
-1. Start in `mode: observe` — decisions are logged without blocking real work.
-2. Review `agent-gate logs` or `agent-gate tui` and tune rules for your workflow.
-3. Switch to active blocking in one command: `agent-gate mode enforce`.
-4. To remove hooks cleanly at any time: `agent-gate unhook`.
+`wrap` points `SHELL` at `~/.local/share/agent-gate/shell-wrapper`, checks `-c`, script files, and piped `-s` stdin up to `1 MiB`, and strips `BASH_ENV`, `ENV`, `ZDOTDIR`, `CDPATH`, and `BASH_FUNC_*` before starting the real shell.
 
-Hook exit codes: `0` allow (or Claude native JSON output), `2` block / ask-denied / error.
+For file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`), `agent-gate` evaluates file paths and skips file body fields (`content`, `new_string`, `patch`, `diff`). Writing documentation or tests that mention `rm -rf /` passes, while writing to `.env` or `agent-gate.yaml` is blocked.
 
-## 3. Policy file
+---
+
+### Category B: Protect MCP servers
+
+Wrap every stdio MCP server across Claude Code, Claude Desktop, Cursor, Windsurf, Cline, VS Code, Gemini CLI, and future JSON configs in one command:
+
+```sh
+agent-gate mcp-wrap
+```
+
+Or wrap a single server manually:
+
+```sh
+agent-gate mcp-proxy -- npx -y @modelcontextprotocol/server-filesystem /tmp
+```
+
+What `mcp-proxy` enforces on every stdio session:
+- Inspects JSON-RPC 2.0 batch arrays element by element in both directions.
+- Evaluates `tools/call` through the central security pipeline, including `self_protect`, `workspace_only` (Workspace Jail), and `circuit_breaker`.
+- Returns JSON-RPC `-32000` for blocked calls without forwarding them to the MCP server.
+- Rejects malformed JSON or lines over `4 MiB` with `-32600` (fail closed).
+- Fingerprints `tools/list` definitions to flag mid-session rug pulls (`mcp-rug-pull`) and blocks high-severity prompt injection in `tools/list` and tool outputs in `enforce` mode.
+
+---
+
+### Category C: Isolate untrusted runs at the OS kernel
+
+Hooks and shell wrappers cannot stop a process that invokes `/bin/sh` or `python3` directly. Use `agent-gate sandbox` to enforce kernel boundaries on macOS (`sandbox-exec`) and Linux (`bwrap`):
+
+```sh
+# Deny reads to ~/.ssh, ~/.aws, workspace .env/private keys, and bound writes to $PWD
+agent-gate sandbox -- claude
+
+# Also block outbound internet egress while keeping 127.0.0.1 reachable for local LLMs
+agent-gate sandbox --no-net -- aider
+```
+
+Example result inside `sandbox --no-net`:
+
+```text
+$ agent-gate sandbox -- ls ~/.ssh
+ls: /Users/dev/.ssh: Operation not permitted
+
+$ agent-gate sandbox --no-net -- python3 -c "import socket; socket.create_connection(('1.1.1.1',443),2)"
+PermissionError: [Errno 1] Operation not permitted
+```
+
+Add extra read-denied directories in `agent-gate.yaml` under `sandbox.deny_read`. Pass `--allow-write <DIR>` to grant write access to an extra path.
+
+---
+
+### Category D: Monitor live events, tokens, and outbound secret DLP
+
+Open the 3-tab terminal monitor with zero background daemon overhead (`0 MB` when closed):
+
+```sh
+agent-gate tui
+```
+
+#### Guard tab (`[1] Guard`)
+
+![Annotated Live Monitor Guard tab](assets/v1.4/tui-monitor-annotated.png)
+
+1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
+2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
+3. **Live audit event stream:** Displays newest decisions first in UTC with agent, tool, action, matched rule, latency in milliseconds, and redacted command.
+4. **Detail pane and shortcuts:** Shows full details for the selected row. Press `f` to filter by action, `a` to filter by agent, `/` to search, `p` to pause, and `1`–`3` to switch tabs.
+
+#### Tokens and background traffic tab (`[2] Tokens & Traffic`)
+
+![Annotated Live Monitor Tokens and Traffic tab](assets/v1.4/tui-tokens-annotated.png)
+
+1. **Rolling token summary and idle burn alert:** Tracks `1h`, `24h`, and `7d` token totals and highlights background calls (`[BG]`) made while no user activity occurred.
+2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.
+3. **Per-request ledger:** Separates local session logs (`log`) from live proxy calls (`prx`), showing model, input/output tokens, `[BG]` flag, and endpoint path.
+4. **Metadata-only request detail:** Displays provider, HTTP status, latency, and cache tokens. API keys and prompt bodies are never written to disk.
+
+#### Outbound proxy DLP and token budgets
+
+To inspect outbound LLM API calls and block secret leaks before they leave your machine, start the loopback proxy (`127.0.0.1` only, no root CA needed):
+
+```sh
+agent-gate proxy --port 4318
+```
+
+Point your agent at the proxy (`ANTHROPIC_BASE_URL=http://127.0.0.1:4318` or `OPENAI_BASE_URL=http://127.0.0.1:4318/openai`):
+- **Live secret in request body (`traffic.block_secrets: true`):** Blocked locally with `HTTP 403 Forbidden` (`agent_gate_dlp`).
+- **Compressed request body (`Content-Encoding: gzip`):** Rejected with `HTTP 415 Unsupported Media Type` so compressed payloads cannot bypass DLP.
+- **Unauthorized upstream host (`traffic.allowed_hosts`):** Blocked with `HTTP 403 Forbidden` (`proxy-egress`).
+- **Token cap exceeded (`hourly_token_limit` / `daily_token_limit`):** Stopped with `HTTP 429 Too Many Requests`.
+
+Export guard and token summaries at any time:
+
+```sh
+agent-gate report --window 24h --format text   # also supports json and csv
+```
+
+---
+
+### Category E: Scan cloned repos and verify audit integrity
+
+Inspect any cloned repository before opening an AI agent in it (catches `.claude/settings.json` hooks, `*_BASE_URL` hijacks, `.mcp.json` unpinned `npx`/`uvx`, VS Code `folderOpen` tasks, npm install scripts, `.git/hooks`, and `./agent-gate.yaml` downgrade traps):
+
+```sh
+agent-gate scan-repo /path/to/repo
+```
+
+Scan all installed skills and MCP configs across your machine:
+
+```sh
+agent-gate scan-installed
+```
+
+Verify the SHA-256 hash chain in `audit.jsonl` (catches edited lines, deleted lines, reordered entries, and head truncation):
+
+```sh
+agent-gate audit-verify
+```
+
+To block tool execution whenever `audit.jsonl` cannot be written, set `audit.fail_closed: true` in `agent-gate.yaml`.
+
+---
+
+### Category F: Remote approvals and webhook alerts
+
+For generic hooks, `mcp-proxy`, or `shell` where no in-chat prompt exists, configure Telegram out-of-band approval:
+
+1. Create a bot with `@BotFather` and note your `chat_id` (and optional `allowed_user_ids`).
+2. Export the token in your shell (never write tokens in `agent-gate.yaml`):
+   ```sh
+   export TELEGRAM_BOT_TOKEN="<your-bot-token>"
+   ```
+3. Add `approval.telegram` to your policy and validate with `agent-gate check`.
+
+Each request binds a 64-bit OS-entropy nonce, `chat_id`, `allowed_user_ids`, and the sent `message_id`. Any mismatch, error, or timeout fails closed.
+
+For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGENT_GATE_WEBHOOK_URL` and enable `alerts.webhook`. Commands are redacted before sending, and webhook URLs are scrubbed from stderr on delivery errors.
+
+---
+
+## 4. Command and policy reference
+
+### CLI commands (26 subcommands)
+
+| Group | Command | Purpose |
+| --- | --- | --- |
+| **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), validate YAML/regex/shadowing, and dry-run commands |
+| **Enforcement** | `hook`, `mcp-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox` | Gate hooks, wrap stdio MCP servers, wrap `$SHELL`, and isolate processes in the OS kernel |
+| **Hardening** | `lock`, `unlock` | OS-level read-only lock (`chflags uchg` / `chmod 0444`) on policy and hook configs |
+| **Scanning** | `scan`, `scan-installed`, `scan-repo` | Detect prompt injection, invisible Unicode smuggling, live secrets, and repo pre-trust traps |
+| **Audit & Monitor** | `logs`, `audit-verify`, `doctor`, `report`, `proxy`, `tui`, `status` | Inspect logs, verify SHA-256 chain, run 8-point AIBOM audit, proxy/DLP traffic, and open Live Monitor |
+
+### AST expansion and argument normalization
+
+In **all builds** (with or without `--features ast`), `agent-gate` normalizes parsed `rm` and `git` arguments. Flag permutations (`rm -fr /`, `rm -r -f /`, `rm --recursive --force /`, `rm -rf $HOME`) and global git flags (`git -C <dir> push --force`) match policy rules while safe commands (`rm file.txt`, `rm -rf ./build`, `git -C <dir> status`) pass.
+
+With `--features ast`, `tree-sitter-bash` also extracts:
+- Pipeline stages (`curl ... | sh`) and command/process substitutions (`$(...)`, `<(...)`)
+- Shell heredocs (`bash <<'EOF' ... EOF`)
+- Nested shells (`/bin/bash -x -c '...'`, `sh -c -- '...'`, `bash -c $'...'`)
+- Launcher prefixes (`sudo`, `env`, `env -S`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `stdbuf`, `builtin`, `xargs`)
+- Quote/hex obfuscation (`r'm' -fr /`, `$'r\x6d' -rf /`) and `eval` payloads
+
+Test any command with `agent-gate eval "<command>"`, or run the public bypass and false-positive corpus:
+
+```sh
+cargo test --test corpus
+cargo test --features ast --test corpus --test redteam
+```
+
+<details>
+<summary>Sample policy schema (<code>agent-gate.yaml</code>, schema v1)</summary>
 
 Resolution order: `--policy <file>` -> `AGENT_GATE_POLICY` -> `./agent-gate.yaml` -> `~/.config/agent-gate.yaml`.
 
-Built-in packs (`--pack default | strict | paranoid`) are available in both `setup` and `init`.
-`self_protect: true` (default) blocks agent attempts to tamper with your policy file, agent
-hook configs, or audit log, or to run `agent-gate unhook` / `agent-gate mode observe`.
-
 ```yaml
+version: 1
+# extends: ~/.config/agent-gate.yaml
 mode: enforce                     # observe | enforce
-format: auto                      # auto | claude | generic
-command_path: tool_input.command  # primary JSON dot-path
-extra_paths:                      # optional fallbacks when command_path is absent
+self_protect: true
+workspace_only: false
+circuit_breaker:
+  max_repeats: 5
+  window_secs: 60
+
+command_path: tool_input.command
+extra_paths:
   - tool_input.file_path
+  - tool_input.path
   - tool_input.url
+auto_extract: true
+format: auto                      # auto | claude | cursor | gemini | generic
 
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
-  max_days: 30                    # 0 disables pruning
-  fail_closed: false              # optional: set true to block if audit log cannot be written
+  max_days: 30
+  max_mb: 20
+  fail_closed: false              # set true to block if audit.jsonl cannot be written
 
-approval:                         # optional; without this, `ask` fails closed
-  timeout_secs: 60
-  telegram:
-    token_env: TELEGRAM_BOT_TOKEN
-    chat_id: "123456789"
-    allowed_user_ids: [123456789] # optional allowlist of Telegram user IDs
+traffic:
+  path: ~/.local/share/agent-gate/traffic.jsonl
+  max_days: 14
+  max_mb: 20
+  idle_mins: 5
+  hourly_token_limit: 0
+  daily_token_limit: 0
+  block_secrets: true
+  # allowed_hosts: [api.anthropic.com, "*.openai.com", 127.0.0.1]
 
-alerts:                           # optional best-effort webhook
-  webhook:
-    url_env: AGENT_GATE_WEBHOOK_URL
-    format: generic               # generic | slack | discord
-    on: [block, ask]
-    timeout_secs: 3
+# sandbox:
+#   deny_read:
+#     - ~/Documents/keys
 
 rules:
   - name: block-destructive-rm
-    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|\*|~)'
-    action: block                 # allow | ask | block
-    reason: destructive recursive delete of a broad path
-
-  - name: block-write-env
-    tool: Write                   # optional: only match this tool name
-    pattern: '(?i)(^|/)\.env(\.|$)'
+    pattern: '(?i)\brm\s+-[a-z]*(r[a-z]*f|f[a-z]*r)[a-z]*\s+(/|\*|~|\$HOME|\$\{HOME\})'
     action: block
-    reason: writing environment secret files
+    reason: destructive recursive delete of a broad path
 ```
 
-- Rules are checked top to bottom; **first match wins**.
-- Patterns use Rust's `regex` crate (linear-time, no backtracking/ReDoS, no lookaround).
-- Run `agent-gate check` after editing to catch invalid regexes, duplicate names, shadowed
-  rules, world-writable policy permissions, or missing environment variables.
+</details>
 
-## 4. Commands
+### Exit codes and error responses
 
-| Command | Purpose |
-| --- | --- |
-| `agent-gate hook` | Evaluate JSON payload on stdin |
-| `agent-gate check` | Validate policy YAML, regexes, hygiene, permissions, and env vars |
-| `agent-gate eval "<cmd>" [--tool T]` | Dry-run a command and print AST expansions (`0` allow, `2` ask/block) |
-| `agent-gate init [--output F] [--mode M] [--force]` | Create a starter policy file |
-| `agent-gate scan <path> [--json]` | Scan skills/configs for prompt injection, invisible Unicode smuggling, and secrets (`1` if findings) |
-| `agent-gate logs [--limit N] [--file F] [--action A] [--json]` | View recent audit records (UTC timestamps) |
-| `agent-gate show-config [--json]` | Print effective policy as YAML (or JSON) |
-| `agent-gate mcp-proxy -- <server-cmd>` | Gate MCP stdio `tools/call` and inspect `tools/list` |
-| `agent-gate wrap -- <agent-cmd>` | Run agent with `SHELL` pointed at the shim |
-| `agent-gate shell <args...>` | Shim invoked via wrapped `SHELL` |
-| `agent-gate tui` | Interactive audit viewer |
+| Channel | Code | Meaning |
+| --- | --- | --- |
+| `hook` / `shell` / `eval` | `0` | Allowed (or native JSON decision emitted for Claude/Cursor/Gemini) |
+| `hook` / `shell` / `eval` | `2` | Blocked, unapproved `ask`, or fail-closed policy/JSON/audit error |
+| `scan` / `scan-repo` / `doctor` / `audit-verify` | `1` | Security finding, failed health check, or broken hash chain |
+| `mcp-proxy` | `-32000` / `-32600` | Blocked `tools/call` or injection (`-32000`), malformed/oversized JSON-RPC (`-32600`) |
+| `proxy` | `403` / `415` / `429` | Secret DLP or disallowed host (`403`), compressed body (`415`), token budget cap (`429`) |
 
-### TUI shortcuts (Live Monitor)
+---
 
-- `j` / `k` or `Up` / `Down` — move selection (`PgUp`/`PgDn`, `g`/`G` jump top/bottom)
-- `f` — cycle action filter (`all` -> `block` -> `ask` -> `warn` -> `allow`)
-- `a` — cycle agent/provider filter (`all`, `claude`, `cursor`, `gemini`, `windsurf`, `mcp-proxy`, ...)
-- `/` — live search across command, rule, agent, tool, and reason (`Enter`/`Esc` exit search)
-- `p` — pause / resume live 500ms auto-refresh
-- `c` — clear search and filters
-- `r` — reload `audit.jsonl` and refresh RSS immediately
-- `q` / `Esc` — quit
+## 5. Troubleshooting and uninstall
 
-## 5. Connecting agents
+<details>
+<summary>Common issues and fixes</summary>
 
-### Claude Code
+- **`agent-gate: command not found`:** Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and restart your shell.
+- **Cannot edit `agent-gate.yaml` (`Permission denied`):** Your policy is OS-locked. Run `agent-gate unlock --all`, edit the file, verify with `agent-gate check`, then run `agent-gate lock --all`.
+- **`doctor --bom` reports `skills-scan` FAIL:** Run `agent-gate scan-installed` to inspect the reported file and line number.
+- **`proxy` returns HTTP `415`:** The client sent a compressed request body (`Content-Encoding: gzip`) while `traffic.block_secrets: true` is active. Disable request compression on the client or inspect uncompressed payloads.
+- **`audit-verify` reports `FAILED`:** A line in `audit.jsonl` was edited, deleted, or truncated. Archive the file for inspection before letting `agent-gate` start a fresh hash chain from `genesis`.
 
-Add a `PreToolUse` hook in `.claude/settings.json`:
+</details>
 
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "agent-gate --policy ~/.config/agent-gate.yaml hook"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-With `format: auto`, payloads containing `hook_event_name` and `tool_name` receive Claude's
-native `permissionDecision` (`ask` or `deny`) on stdout with exit code `0`, so Claude prompts
-you in the chat instead of aborting the session.
-
-### MCP servers
-
-Wrap any stdio MCP server:
+<details>
+<summary>Clean uninstall</summary>
 
 ```sh
-agent-gate --policy ~/.config/agent-gate.yaml mcp-proxy -- npx -y @modelcontextprotocol/server-filesystem /tmp
+agent-gate unlock --all
+agent-gate unhook
+agent-gate mcp-wrap --undo
+rm -f ~/.local/bin/agent-gate
 ```
 
-- `tools/call`: evaluates the tool name, JSON arguments, and every nested string value
-  (including AST expansion when built with `--features ast`). Blocked calls return a
-  JSON-RPC `-32000` error without reaching the server.
-- `tools/list`: fingerprints tool definitions and warns/audits if a tool's description or
-  schema changes mid-session (rug pull) or contains prompt-injection / invisible Unicode
-  smuggling.
+Backup copies of modified agent configs are saved next to each original file with the `.agent-gate.bak` suffix.
 
-### Shell wrapper (best effort)
+</details>
 
-For agents without native hooks:
+---
 
-```sh
-agent-gate --policy ~/.config/agent-gate.yaml wrap -- <agent-command>
-```
+## 6. Known limits
 
-`wrap` points `SHELL` at `~/.local/share/agent-gate/shell-wrapper`, which checks `-c`
-commands before `exec`-ing your real shell. Nested `wrap` invocations are guarded against
-recursion.
-
-## 6. Out-of-band Telegram approval
-
-For generic hooks, `mcp-proxy`, or `shell` (where there is no native in-chat approval):
-
-1. Create a bot with `@BotFather` and note your `chat_id` (and optionally your numeric
-   user ID for `allowed_user_ids`).
-2. Export the token in your shell — never write it in `agent-gate.yaml`:
-   ```sh
-   export TELEGRAM_BOT_TOKEN="123456:..."
-   ```
-3. Configure `approval.telegram` in your policy and verify with `agent-gate check`.
-
-Security properties:
-- Every request generates a 64-bit OS-entropy nonce.
-- Incoming callbacks must match the nonce, configured `chat_id`, and `allowed_user_ids`
-  (when set).
-- Long-polling (`getUpdates`) is serialized with a lock file and persisted offset under
-  `~/.local/share/agent-gate/`.
-- Commands are redacted before leaving your machine; after decision or timeout the buttons
-  are cleared with the final status.
-- Any error or timeout fails closed (blocks).
-
-## 7. Webhook alerts
-
-Configure `alerts.webhook` and export the URL:
-
-```sh
-export AGENT_GATE_WEBHOOK_URL="https://hooks.slack.com/services/..."
-```
-
-Choose `format: generic`, `slack`, or `discord`. Commands are redacted before sending, and
-the webhook URL is scrubbed from stderr if delivery fails.
-
-## 8. Shell AST expansion (`--features ast`)
-
-Regex alone is easy to bypass with pipes or nested shells. When built with `--features ast`,
-`agent-gate` parses commands with `tree-sitter-bash` and evaluates both the original command
-and every extracted sub-command:
-
-- Pipeline stages (`curl ... | sh`)
-- Command and process substitutions (`$(...)`, `<(...)`)
-- Shell heredocs (`bash <<'EOF' ... EOF`, `sh <<EOF ... EOF`)
-- Nested shells with paths and flags (`/bin/bash -x -c '...'`, `bash -lc '...'`, `sh -c -- '...'`, `bash -c $'...'`)
-- Transparent launcher prefixes (`sudo`, `env`, `env -S`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `stdbuf`, `builtin`, `xargs`)
-- Quote/hex obfuscation (`r'm' -fr /`, `$'r\x6d' -rf /`) and `eval` payloads
-
-In **all builds** (with or without `--features ast`), `agent-gate` also normalizes parsed `rm`
-and `git` arguments so flag permutations (`rm -fr /`, `rm -r -f /`, `rm --recursive --force /`,
-`rm -rf $HOME`) and global git flags (`git -C <dir> push`) match policy rules reliably while
-safe commands (`rm file.txt`, `rm -rf ./build`, `git -C <dir> status`) pass. For file-mutating
-tools (`Write`, `Edit`, `write_file`, `edit_file`), file body contents are excluded from shell
-rule matching so documentation or tests mentioning `rm -rf /` do not false-positive.
-
-Inspect what AST and argument normalization extract on any command with `agent-gate eval "<command>"`,
-and verify the public bypass/false-positive corpus with `cargo test --test corpus`.
-
-## 9. Audit log, SHA-256 hash chain, and privacy
-
-- Written as JSONL to `audit.path` (default `~/.local/share/agent-gate/audit.jsonl`).
-- Every entry is chained via pure-Rust SHA-256 (`prev_hash` + `hash`). Run `agent-gate audit-verify`
-  to detect edited, inserted, or deleted log lines.
-- Common secrets (API keys, `Authorization` headers, `Bearer` tokens, quoted/unquoted
-  `password=`/`token=`/`secret=`, URL `user:pass@`, GitHub/Anthropic/OpenAI/AWS/Slack/Telegram
-  tokens) are redacted before writing to disk, stderr, Telegram, or webhooks.
-- Both `audit` and `traffic` logs are pruned atomically by age (`max_days`) and size cap
-  (`max_mb`, keeping newest entries).
-
-## 10. Hardening, OS Sandbox, Token Monitor, and Health Audit (`v1.0`–`v1.4`)
-
-- **Policy Schema v1 (`version: 1`):** v1.x guarantees backward compatibility for all `version: 1`
-  and legacy v0.x policies (omitted `version`). Unknown future versions fail closed; `agent-gate check`
-  and `agent-gate doctor` report migration hints and unknown top-level key typos.
-- **OS Policy Lock:** `agent-gate lock` (`--all` to include hook configs) locks `agent-gate.yaml`
-  at the OS level (`chflags uchg` on macOS / `chmod 0444` on Linux); unlock with `agent-gate unlock`.
-- **OS Kernel Sandbox:** `agent-gate sandbox [--no-net] [--allow-write <DIR>] -- <agent>` runs any
-  agent inside macOS `sandbox-exec` or Linux `bwrap`, denying reads to `~/.ssh`, `~/.aws`, `~/.gnupg`,
-  `~/.kube`, `~/.config/gh`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, live workspace `.env`/private keys
-  (while allowing `.env.example`/`.sample`/`.template`), and optional `sandbox.deny_read` paths in
-  YAML, while bounding writes to `$PWD` + temp/cache + agent session dirs (keeping `agent-gate.yaml`
-  and hook configs read-only).
-- **Per-Repo Policy Inheritance:** add `extends: ~/.config/agent-gate.yaml` to `./agent-gate.yaml`
-  so repo-specific rules evaluate first while inheriting global defaults.
-- **Workspace Jail & Loop Circuit Breaker:** set `workspace_only: true` to block `Write`/`Edit`
-  outside `$PWD` (including symlink and dangling-symlink escapes), and tune
-  `circuit_breaker: { max_repeats: 5, window_secs: 60 }` to stop loops.
-- **Pre-Trust Repository Scanner:** run `agent-gate scan-repo [DIR]` after `git clone`/`git pull`
-  to catch repo-level hooks, `*_BASE_URL` endpoint hijacks, auto-executed `.mcp.json` / unpinned
-  `npx`, VS Code `folderOpen` tasks, npm install scripts, and poisoned `.cursorrules`/`CLAUDE.md`.
-- **PostToolUse Guard:** `agent-gate setup` attaches `PostToolUse` (Claude) and `AfterTool` (Gemini)
-  to block indirect prompt injection and invisible Unicode smuggling in tool outputs.
-- **Background Traffic, Outbound DLP & Token Monitor:** run `agent-gate tui` (`[1] Guard`, `[2] Tokens & Traffic`,
-  `[3] Settings`, `[?] About`). Local session logs load with `0 MB` idle footprint; optionally start
-  `agent-gate proxy --port 4318` (loopback `127.0.0.1` only, zero root-CA, never logs auth headers
-  or prompt bodies, blocks outbound secret leaks with HTTP `403` when `traffic.block_secrets: true`,
-  supports optional `traffic.allowed_hosts` egress allowlisting, and enforces
-  `traffic.hourly_token_limit` / `daily_token_limit` with HTTP `429`).
-- **Health Audit & Reports:** run `agent-gate doctor --bom` to verify 8 security checks + Agent Bill
-  of Materials, and `agent-gate report --format text|json|csv --window 24h` to export summaries.
-
-## 11. Known limits
-
-- `hook` and `wrap` are a policy layer; pair them with `agent-gate sandbox` (or a container)
-  when running untrusted code that might invoke `python -c` or `/bin/sh` directly.
-- AST expansion normalizes absolute binary paths (`/bin/rm` -> `rm`) but does not evaluate
-  runtime `$VAR` values or PowerShell.
-- Desktop apps with hardcoded API URLs and certificate pinning bypass `agent-gate proxy`
-  (token visibility relies on local session logs if the app writes them).
+- `hook` and `wrap` operate at the policy layer. Pair them with `agent-gate sandbox` when running untrusted code that may invoke `/bin/sh` or `python3` directly.
+- Bash AST expansion does not evaluate runtime `$VAR` values or PowerShell syntax.
+- Desktop apps with hardcoded API endpoints and certificate pinning bypass `agent-gate proxy` (token visibility relies on local session logs).
+- Local hash-chain verification detects edits, deletions, reordering, and head truncation in `audit.jsonl`, not full deletion and regeneration by a process with host filesystem write access. See [SECURITY.md](SECURITY.md) for the full threat model.

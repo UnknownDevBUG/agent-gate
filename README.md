@@ -273,7 +273,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | --- | --- |
 | `setup [--pack P] [--mode M] [--agent A] [--mcp]` | auto-discover Claude/Cursor/Gemini/Windsurf (+ custom YAML connectors), write policy, attach hooks, and optionally wrap all MCP configs |
 | `unhook [--agent A]` | remove only `agent-gate` hook entries from agent configs |
-| `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover JSON (`mcpServers`/`servers`), Zed JSONC (`context_servers`), and Codex TOML (`config.toml`) configs and wrap/unwrap stdio MCP servers with `mcp-proxy` |
+| `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover JSON (`mcpServers`/`servers`), Zed JSONC (`context_servers`), and Codex TOML (`config.toml`) configs, edit in place preserving comments and formatting, back up fail-closed to `.agent-gate.bak`, and wrap/unwrap stdio MCP servers with `mcp-proxy` |
 | `lock [--all]` / `unlock [--all]` | lock/unlock `agent-gate.yaml` (and optionally hook configs) at the OS level (`chflags uchg` / `chmod 0444`) |
 | `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) with secret DLP (`403`/`415`), token limits (`429`), and redacted token telemetry |
 | `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |

@@ -78,9 +78,9 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Auto-discover any JSON config containing `mcpServers` and wrap stdio servers with mcp-proxy
+    /// Discover JSON, Zed JSONC, and Codex TOML configs and wrap stdio servers with mcp-proxy
     McpWrap {
-        /// Optional specific MCP JSON file instead of auto-discovering all clients
+        /// Optional specific MCP config file instead of auto-discovering all clients
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
         /// Unwrap previously wrapped MCP servers back to their original commands

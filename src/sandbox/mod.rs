@@ -15,6 +15,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::audit;
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(super) const DENIED_HOME_REL_PATHS: [&str; 8] = [
     ".ssh",
     ".aws",
@@ -28,6 +29,7 @@ pub(super) const DENIED_HOME_REL_PATHS: [&str; 8] = [
 
 /// Agent runtime session directories allowed for write inside the sandbox so interactive
 /// agents (`claude`, `codex`, `gemini`) can persist transcripts/state without opening hooks.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(super) const AGENT_STATE_REL_DIRS: [&str; 8] = [
     ".claude/projects",
     ".claude/todos",
@@ -54,6 +56,7 @@ pub struct SandboxOptions {
     pub allow_write: Vec<PathBuf>,
     pub deny_read: Vec<PathBuf>,
     pub allow_hosts: Vec<String>,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub audit_path: PathBuf,
 }
 

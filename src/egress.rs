@@ -5,6 +5,8 @@
 //! loopback/private/link-local IPs unless explicitly allowlisted, audits every
 //! egress decision (metadata only), and tears down its loopback port on `Drop`.
 
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 #[cfg(test)]
 use std::io::Read;
 use std::io::{self, BufRead, BufReader, Write};

@@ -119,13 +119,69 @@ def main() -> int:
             if f"v{ver}" not in doc_path.read_text(encoding="utf-8"):
                 errors.append(f"{rel} does not reference current release v{ver}")
 
+    # Mechanical truth checks: code reality vs documentation counts & LOC budget.
+    main_rs = ROOT / "src/main.rs"
+    if main_rs.exists():
+        m = re.search(r"enum Command \{(.*?)\n\}", main_rs.read_text(encoding="utf-8"), re.S)
+        if m:
+            variants = re.findall(
+                r"^\s{4}(?:#\[[^\n]+\]\n\s{4})*([A-Z][A-Za-z0-9]+)\b", m.group(1), re.M
+            )
+            cmd_count = len(variants)
+            for rel in ("USAGE.md", "docs/api/README.md", "docs/README.md"):
+                p = ROOT / rel
+                if p.exists():
+                    txt = p.read_text(encoding="utf-8")
+                    if f"{cmd_count} subcommands" not in txt and f"{cmd_count} คำสั่ง" not in txt:
+                        errors.append(
+                            f"{rel} CLI subcommand count drifted from src/main.rs ({cmd_count})"
+                        )
+
+    err_doc = ROOT / "docs/reference/error-codes.md"
+    docs_router = ROOT / "docs/README.md"
+    if err_doc.exists() and docs_router.exists():
+        err_nums = [int(x) for x in re.findall(r"\bERR-(\d{3})\b", err_doc.read_text(encoding="utf-8"))]
+        if err_nums:
+            max_err = max(err_nums)
+            expected_range = f"ERR-001..{max_err:03d}"
+            if expected_range not in docs_router.read_text(encoding="utf-8"):
+                errors.append(
+                    f"docs/README.md error catalog range drifted (expected {expected_range})"
+                )
+
+    # File-size budget guard (STD-ARCHITECTURE: new modules <= 500 non-test LOC; legacy files frozen at ceiling).
+    legacy_ceilings = {
+        "ast.rs": 940,
+        "audit.rs": 710,
+        "config.rs": 900,
+        "connectors.rs": 1030,
+        "doctor.rs": 640,
+        "main.rs": 1160,
+        "mcp.rs": 800,
+        "policy.rs": 620,
+        "proxy.rs": 1200,
+        "report.rs": 720,
+        "scan.rs": 670,
+        "tui.rs": 1220,
+        "tui_views.rs": 600,
+    }
+    for src_file in sorted((ROOT / "src").glob("*.rs")):
+        text = src_file.read_text(encoding="utf-8")
+        prod = re.split(r"\n#\[cfg\(test\)\]\s*\nmod\s+", text, maxsplit=1)[0]
+        loc = len(prod.splitlines())
+        ceiling = legacy_ceilings.get(src_file.name, 500)
+        if loc > ceiling:
+            errors.append(
+                f"src/{src_file.name} exceeds non-test LOC budget ({loc} > {ceiling}); split into a submodule"
+            )
+
     if errors:
         for e in errors:
             print(f"VERSION DRIFT: {e}", file=sys.stderr)
         return 1
 
     print(
-        f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md, README.md, ROADMAP.md, internal docs + assets)."
+        f"Version check OK (v{ver} aligned across public/internal docs, CLI/ERR counts, LOC budget + assets)."
     )
     return 0
 

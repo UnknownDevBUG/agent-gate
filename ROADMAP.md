@@ -20,21 +20,12 @@ Every release keeps the same core constraints:
 - **`v1.3.0`:** Central policy evaluator across hooks/MCP/shell, MCP batch and workspace jail enforcement, kernel `--no-net` isolation, fail-closed kernel audit locking, gzip DLP rejection (`HTTP 415`).
 - **`v1.4.1`:** Semantic `rm`/`git` flag normalization across all builds, heredoc AST expansion, `Write`/`Edit` body content isolation (0 false positives), Claude `WebFetch` hook, `audit.fail_closed`, Public Threat Model (`SECURITY.md`), and security corpus tests.
 - **`v1.5.0`:** Ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), idempotent lock-safe `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow CLI and TUI `A` ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed JSONC and Codex TOML `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20)), and `tree-sitter 0.27.3`.
-- **`v1.6.0` – `v1.6.1` (current):** Formal print-ready HTML/PDF (Booktabs layout), Markdown, and SARIF 2.1.0 security reports with OWASP `ASI01`–`ASI10` impact analysis and Posture Grade (`A`–`F`) ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)), agent memory and instruction poisoning guard (`ASI06`, [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22)), and comment-preserving Zed JSONC / Codex TOML wrapping ([#31](https://github.com/UnknownDevBUG/agent-gate/pull/31)).
+- **`v1.6.0` – `v1.6.1`:** Formal print-ready HTML/PDF (Booktabs layout), Markdown, and SARIF 2.1.0 security reports with OWASP `ASI01`–`ASI10` impact analysis and Posture Grade (`A`–`F`) ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)), agent memory and instruction poisoning guard (`ASI06`, [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22)), and comment-preserving Zed JSONC / Codex TOML wrapping ([#31](https://github.com/UnknownDevBUG/agent-gate/pull/31)).
+- **`v2.0.0` (current):** Zero-Trust Runtime Core — domain-filtered sandbox egress bridge (`sandbox --allow-host`, [#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), in-memory Secret Broker (`run --broker`, [#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), Cross-Turn Session Taint Engine ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), remote HTTP / Streamable-HTTP / SSE MCP proxy (`mcp-http-proxy`, [#27](https://github.com/UnknownDevBUG/agent-gate/issues/27)), O(1) reverse-seek `audit::tail` (`-40%` 10 MB log latency, `-57%` RSS), and auto-synced README/radar pipeline (`scripts/sync-readme.py`).
 
 ---
 
 ## Planned releases
-
-### [v2.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/5): Zero-Trust Runtime Core
-
-| Issue | Priority | Scope | OWASP Agentic |
-| --- | --- | --- | --- |
-| [#23](https://github.com/UnknownDevBUG/agent-gate/issues/23) | P0 | Domain-filtered sandbox egress bridge (`sandbox --allow-host`): block direct IP and DNS at kernel level and route allowlisted domains through an ephemeral loopback `CONNECT` proxy | `ASI03` |
-| [#24](https://github.com/UnknownDevBUG/agent-gate/issues/24) | P0 | Secret Broker and credential injection: agents receive ephemeral dummy tokens only, and the proxy injects real credentials exclusively to bound allowlisted hosts | `ASI03` |
-| [#25](https://github.com/UnknownDevBUG/agent-gate/issues/25) | P1 | Cross-turn Session Taint Engine: track untrusted inputs and sensitive reads across turns and escalate subsequent exfiltration sinks | `ASI01`, `ASI02` |
-| [#26](https://github.com/UnknownDevBUG/agent-gate/issues/26) | P1 | Supply-chain lockfile (`agent-gate.lock`): pin SHA-256 hashes of MCP tool schemas, server commands, and installed skills, failing closed on drift | `ASI04` |
-| [#27](https://github.com/UnknownDevBUG/agent-gate/issues/27) | P2 | Remote HTTP, Streamable-HTTP, and SSE MCP proxy using the same central evaluator | `ASI02`, `ASI04` |
 
 ### [v2.1.0](https://github.com/UnknownDevBUG/agent-gate/milestone/6): Safe Autonomy and Recovery
 

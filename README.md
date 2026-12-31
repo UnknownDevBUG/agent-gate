@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v1.6.1 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v2.0.0 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, AST heredoc expansion, Write content isolation (0 false positives), ASI06 memory guard, OS kernel sandbox (`--allow-host`), secret broker (`--broker`), outbound proxy DLP (`403`/`415`), formal HTML/SARIF reports, and hash-chained audit verification.*
@@ -83,9 +83,9 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v1.6.1 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v2.0.0 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v1.6.1 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v2.0.0 Live Monitor: Tokens & Traffic tab" width="100%" />
 </div>
 
 ### Formal Security Audit Reports
@@ -99,7 +99,7 @@ agent-gate report --pdf security-report.pdf
 ```
 
 <div align="center">
-  <img src="./assets/report-preview.png" alt="agent-gate v1.6.1 Formal A4 HTML Security Audit Report" width="90%" />
+  <img src="./assets/report-preview.png" alt="agent-gate v2.0.0 Formal A4 HTML Security Audit Report" width="90%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -113,13 +113,13 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 <!-- BEGIN:BENCH-TABLE -->
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `9.7 ms` | `12.6 ms` | `7.6 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `9.8 ms` | `10.0 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `9.8 ms` | `10.1 ms` | `7.7 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
-| `hook` block (Unknown agent `auto_extract`) | `9.9 ms` | `10.0 ms` | `7.6 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `9.9 ms` | `12.3 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.1 ms` | `10.3 ms` | `8.5 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.0 ms` | `11.1 ms` | `8.4 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
+| `hook` block (Unknown agent `auto_extract`) | `9.8 ms` | `10.3 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v1.6.1`, `144` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `144` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -128,7 +128,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/radar-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/radar-light.svg" />
-    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v1.6.1 8-axis performance and security radar" width="100%" />
+    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v2.0.0 8-axis performance and security radar" width="100%" />
   </picture>
 </div>
 
@@ -371,9 +371,9 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 ## Roadmap
 
-Planned milestones from `v2.0.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
+Planned milestones from `v2.1.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v2.0.0` (Zero-Trust runtime core — complete on `main`):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
+- **`v2.0.0` (Zero-Trust runtime core — shipped):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
 - **`v2.1.0` to `v3.0.0` (Autonomy & governance):** Autonomy Dial (`L0`–`L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
 
 ## Star History

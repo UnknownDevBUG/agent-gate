@@ -122,11 +122,13 @@ For file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`), `agent-gat
 
 ### Category B: Protect MCP servers
 
-Wrap every stdio MCP server across Claude Code, Claude Desktop, Cursor, Windsurf, Cline, VS Code, Gemini CLI, and future JSON configs in one command:
+Wrap every stdio MCP server across Claude Code, Claude Desktop, Cursor, Windsurf, Cline, VS Code, Gemini CLI, Zed, Codex CLI, and future JSON configs in one command:
 
 ```sh
 agent-gate mcp-wrap
 ```
+
+Zed uses `context_servers` in `~/.config/zed/settings.json` (JSONC). Codex CLI uses `mcp_servers` in `~/.codex/config.toml`. Run `agent-gate mcp-wrap --dry-run` to preview changes, or pass `--file PATH` to target one config. Each changed file is backed up beside the original with the suffix `.agent-gate.bak` before writing, and `--undo` removes the proxy while keeping comments and other settings intact. URL-only servers stay unchanged.
 
 Or wrap a single server manually:
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Comment-Preserving Zed JSONC & Codex TOML MCP Wrapping (#31, thanks `@irakozemoise`):**
+  - Replaced the zero-dep text parser in `mcp-wrap` with `jsonc-parser` (CST) and `toml_edit` so Zed JSONC comments/trailing commas and Codex multiline TOML arrays survive `--undo` roundtrips intact.
+  - Made `.agent-gate.bak` backup creation fail-closed before mutating configs, redacted raw file contents from parse errors, and unified `doctor` discovery into single-pass `discover_summaries()`.
+
 ## [1.5.0] - 2026-12-31
 
 ### Added

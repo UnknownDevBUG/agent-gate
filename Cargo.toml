@@ -19,11 +19,13 @@ ast = ["dep:tree-sitter", "dep:tree-sitter-bash"]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 crossterm = "0.29"
+jsonc-parser = { version = "0.26", features = ["cst"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
+toml_edit = { version = "0.23", default-features = false, features = ["parse", "display"] }
 tree-sitter = { version = "0.27", optional = true }
 tree-sitter-bash = { version = "0.25", optional = true }
 # rustls-based TLS: no OpenSSL/CGO, cross-compiles cleanly.

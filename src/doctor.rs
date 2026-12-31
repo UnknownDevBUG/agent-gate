@@ -157,13 +157,11 @@ pub fn apply_fixes(policy_path: &Path) -> Vec<FixAction> {
         let cwd = std::env::current_dir().ok();
         let bin = connectors::resolve_bin_for_json();
         let policy_str = resolved.to_string_lossy().into_owned();
-        for path in mcp_wrap::discover_configs(&home, cwd.as_deref()) {
-            let Some(summary) = mcp_wrap::inspect_file(&path) else {
-                continue;
-            };
+        for summary in mcp_wrap::discover_summaries(&home, cwd.as_deref()) {
             if summary.total_stdio <= summary.wrapped {
                 continue;
             }
+            let path = summary.path;
             let target = format!("mcp:{}", path.display());
             if lock::is_locked(&path) {
                 actions.push(FixAction {
@@ -395,16 +393,14 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
     let mut mcp_wrapped = 0usize;
     let mut mcp_total = 0usize;
     if let Some(ref h) = home {
-        for p in mcp_wrap::discover_configs(h, cwd.as_deref()) {
-            if let Some(s) = mcp_wrap::inspect_file(&p) {
-                mcp_wrapped += s.wrapped;
-                mcp_total += s.total_stdio;
-                mcp_configs.push(McpBomEntry {
-                    path: s.path,
-                    wrapped: s.wrapped,
-                    total_stdio: s.total_stdio,
-                });
-            }
+        for s in mcp_wrap::discover_summaries(h, cwd.as_deref()) {
+            mcp_wrapped += s.wrapped;
+            mcp_total += s.total_stdio;
+            mcp_configs.push(McpBomEntry {
+                path: s.path,
+                wrapped: s.wrapped,
+                total_stdio: s.total_stdio,
+            });
         }
     }
     if mcp_total > mcp_wrapped {

@@ -1385,84 +1385,120 @@ fn allow_cli_prepends_first_match_rule_and_respects_os_lock() {
 }
 
 #[test]
-fn mcp_wrap_discovers_and_roundtrips_zed_jsonc_and_codex_toml() {
-    let dir = temp_dir("mcp-zed-codex");
-    let home = dir.join("home");
-    let zed_dir = home.join(".config").join("zed");
-    let codex_dir = home.join(".codex");
-    fs::create_dir_all(&zed_dir).unwrap();
-    fs::create_dir_all(&codex_dir).unwrap();
+fn mcp_wrap_zed_and_codex_roundtrip() {
+    let home = temp_dir("zed-codex");
+    let pol = policy(&home, "enforce", BLOCK_RM);
+    let zed = home.join(".config/zed/settings.json");
+    let codex = home.join(".codex/config.toml");
+    let jsonc = r#"{
+        // Keep the editor settings
+        "theme": "Dark",
+        "context_servers": {
+            "local": {"command": "npx", "args": ["-y", /* keep */ "a//b"], "env": {"A": "1"}},
+            "legacy": {"command": {"path": "C:\\tools\\server.exe"}},
+            "remote": {"url": "https://example.org/mcp"},
+        },
+    }"#;
+    let toml = r#"# Keep the model settings
+model = "test"
+[mcp_servers."test.server"]
+command = "uvx" # local command
+args = [
+    "example", # keep
+    "a#b",
+]
+[mcp_servers."test.server".env]
+A = "1"
+[mcp_servers.local]
+command = "node"
+[mcp_servers.remote]
+url = "https://example.org/mcp"
+"#;
+    let fixtures = [(&zed, jsonc), (&codex, toml)];
+    for (path, text) in fixtures {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let out = Command::new(bin())
+            .current_dir(&home)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .arg("--policy")
+            .arg(&pol)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let backup =
+        |path: &std::path::Path| PathBuf::from(format!("{}.agent-gate.bak", path.display()));
+    let preview = run(&["mcp-wrap", "--dry-run"]);
+    assert_eq!(preview.matches("would change 2").count(), 2);
+    for (path, original) in fixtures {
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert!(!backup(path).exists());
+    }
 
-    let pol = dir.join("policy.yaml");
-    fs::write(&pol, "version: 1\nmode: enforce\nrules: []\n").unwrap();
+    run(&["mcp-wrap"]);
+    let wrapped = fixtures.map(|(path, original)| {
+        assert_eq!(fs::read_to_string(backup(path)).unwrap(), original);
+        let text = fs::read_to_string(path).unwrap();
+        assert_eq!(text.matches("mcp-proxy").count(), 2);
+        assert!(text.contains("https://example.org/mcp"));
+        text
+    });
+    let report: serde_json::Value =
+        serde_json::from_str(&run(&["doctor", "--bom", "--json"])).unwrap();
+    let configs = report["bom"]["mcp_configs"].as_array().unwrap();
+    assert_eq!(configs.len(), 2);
+    for config in configs {
+        assert_eq!(config["total_stdio"], 2);
+        assert_eq!(config["wrapped"], 2);
+    }
+    run(&["mcp-wrap"]);
+    run(&["mcp-wrap", "--undo", "--dry-run"]);
+    for ((path, original), expected) in fixtures.into_iter().zip(wrapped) {
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+        assert_eq!(fs::read_to_string(backup(path)).unwrap(), original);
+    }
 
-    let zed_cfg = zed_dir.join("settings.json");
-    fs::write(
-        &zed_cfg,
-        r#"{
-  // Zed JSONC settings
-  "theme": "One Dark",
-  "context_servers": {
-    "fs": {
-      "command": {
-        "path": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
-      },
-    },
-  },
+    run(&["mcp-wrap", "--undo"]);
+    let restored = fs::read_to_string(zed).unwrap();
+    assert!(restored.contains("// Keep the editor settings"));
+    assert!(restored.contains("/* keep */"));
+    assert_eq!(
+        jsonc_parser::parse_to_value(&restored, &Default::default()).unwrap(),
+        jsonc_parser::parse_to_value(jsonc, &Default::default()).unwrap()
+    );
+    assert_eq!(fs::read_to_string(codex).unwrap(), toml);
+    fs::remove_dir_all(home).unwrap();
 }
-"#,
-    )
-    .unwrap();
 
-    let codex_cfg = codex_dir.join("config.toml");
-    fs::write(
-        &codex_cfg,
-        "# Codex config\n[mcp_servers.fs]\ncommand = \"npx\"\nargs = [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/tmp\"]\n",
-    )
-    .unwrap();
-
-    let wrap_out = Command::new(bin())
-        .current_dir(&dir)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .args(["--policy", pol.to_str().unwrap(), "mcp-wrap"])
-        .output()
-        .unwrap();
-    assert!(
-        wrap_out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&wrap_out.stderr)
-    );
-    let zed_wrapped = fs::read_to_string(&zed_cfg).unwrap();
-    assert!(zed_wrapped.contains("mcp-proxy"), "zed: {zed_wrapped}");
-    assert!(zed_dir.join("settings.json.agent-gate.bak").exists());
-
-    let codex_wrapped = fs::read_to_string(&codex_cfg).unwrap();
-    assert!(
-        codex_wrapped.contains("mcp-proxy"),
-        "codex: {codex_wrapped}"
-    );
-    assert!(codex_dir.join("config.toml.agent-gate.bak").exists());
-
-    let undo_out = Command::new(bin())
-        .current_dir(&dir)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .args(["--policy", pol.to_str().unwrap(), "mcp-wrap", "--undo"])
-        .output()
-        .unwrap();
-    assert!(undo_out.status.success());
-    let zed_restored = fs::read_to_string(&zed_cfg).unwrap();
-    assert!(!zed_restored.contains("mcp-proxy"), "zed: {zed_restored}");
-    assert!(zed_restored.contains("\"path\": \"npx\""));
-
-    let codex_restored = fs::read_to_string(&codex_cfg).unwrap();
-    assert!(
-        !codex_restored.contains("mcp-proxy"),
-        "codex: {codex_restored}"
-    );
-    assert!(codex_restored.contains("command = \"npx\""));
-
-    let _ = fs::remove_dir_all(&dir);
+#[test]
+fn mcp_wrap_rejects_invalid_files_before_touching_the_original() {
+    let home = temp_dir("invalid-mcp");
+    let pol = policy(&home, "enforce", BLOCK_RM);
+    for (name, input) in [
+        ("custom.toml", "[mcp_servers.test]\ncommand = \"unfinished"),
+        ("settings.json", r#"{"context_servers": {"broken":"#),
+    ] {
+        let path = home.join(name);
+        fs::write(&path, input).unwrap();
+        let output = Command::new(bin())
+            .current_dir(&home)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .arg("--policy")
+            .arg(&pol)
+            .args(["mcp-wrap", "--file"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(fs::read_to_string(path).unwrap(), input);
+        assert!(!home.join(format!("{name}.agent-gate.bak")).exists());
+    }
+    fs::remove_dir_all(home).unwrap();
 }

@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "minor": "v2.0",
+  "assets": {
+    "assets/demo.gif": "2.0.0",
+    "assets/tui-monitor.png": "2.0.0",
+    "assets/tui-tokens.png": "2.0.0",
+    "assets/v2.0/tui-monitor-annotated.png": "2.0.0",
+    "assets/v2.0/tui-tokens-annotated.png": "2.0.0",
+    "assets/report-preview.png": "2.0.0",
+    "assets/radar-dark.svg": "2.0.0",
+    "assets/radar-light.svg": "2.0.0",
+    "assets/explainers/how-it-works.jpg": "2.0.0",
+    "assets/explainers/broker-egress.jpg": "2.0.0",
+    "assets/explainers/session-taint.jpg": "2.0.0"
+  }
+}

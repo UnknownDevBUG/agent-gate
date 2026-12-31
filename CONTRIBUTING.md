@@ -39,28 +39,47 @@ cargo test --features ast
 
 | File | Purpose |
 | --- | --- |
-| `src/main.rs` | CLI (clap), `hook`, `check`, `eval`, `init`, `logs`, `show-config` |
+| `src/main.rs` | CLI (clap) entrypoint and command dispatch (`29` subcommands) |
+| `src/cli_ops.rs` | CLI command handlers (`hook`, `eval`, `check`, `init`, `logs`, `show-config`, `allow`, `report`) |
+| `src/security.rs` | central fail-closed evaluation pipeline (`self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, policy, session taint) |
+| `src/taint.rs` | cross-turn file-locked TTL session taint tracker (`UNTRUSTED_INPUT`, `SENSITIVE_READ`, Lethal Trifecta) |
 | `src/config.rs` | YAML policy schema, loader, and `extends:` inheritance |
-| `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env` + custom connectors + hook audit |
-| `src/doctor.rs` | machine-wide guardrail health audit and Agent Bill of Materials (`doctor --bom`) |
-| `src/mcp_wrap.rs` | universal `mcpServers` auto-discovery and `mcp-wrap` / `--undo` |
+| `src/config_allow.rs` | lock-safe first-match `allow` rule insertion (`agent-gate allow`) |
+| `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env`, custom connectors, and hook audit/repair |
+| `src/doctor.rs` | machine-wide guardrail health audit (`doctor --fix`) and Agent Bill of Materials (`doctor --bom`) |
+| `src/mcp_wrap.rs` | universal JSON, Zed JSONC, and Codex TOML MCP discovery and `mcp-wrap` / `--undo` |
 | `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
-| `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, `self_protect`, workspace jail, circuit breaker |
-| `src/protocol.rs` | universal PreToolUse & PostToolUse payload extraction and native formatting |
-| `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) |
+| `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, `self_protect`, workspace jail, `ASI06` memory guard, circuit breaker |
+| `src/protocol.rs` | universal PreToolUse & PostToolUse payload extraction and native response formatting |
+| `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) with redaction |
 | `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
-| `src/mcp.rs` | MCP stdio proxy, argument extraction, `tools/list` rug-pull detection |
-| `src/proxy.rs` | opt-in loopback reverse proxy (`agent-gate proxy`) with token budget caps |
-| `src/report.rs` | redacted guard & token usage report exporter (`text`, `json`, `csv`) |
-| `src/sandbox.rs` | OS-level sandbox runner (macOS Seatbelt / Linux `bwrap`) |
-| `src/shell.rs` | `wrap` and `shell` shim |
-| `src/ast.rs` | shell AST expansion and path normalization (`ast` feature) |
-| `src/approval.rs` | Telegram approval, fails closed |
-| `src/audit.rs` | hash-chained SHA-256 audit JSONL, verification, redaction, age + size pruning |
-| `src/scan.rs` | pre-install scanner for `SKILL.md` and MCP configs |
+| `src/lockfile/mod.rs` | `agent-gate.lock` deterministic schema, verification, diffing, and runtime hash check (`ASI04`) |
+| `src/lockfile/collect.rs` | MCP config, `--probe` `tools/list` schema, and skill/instruction collector for `lockfile` |
+| `src/mcp.rs` | MCP stdio proxy, batch enforcement, `tools/list` rug-pull and lockfile drift detection |
+| `src/mcp_extract.rs` | JSON-RPC argument extraction and write-body isolation for MCP tools |
+| `src/mcp_http/mod.rs` | loopback HTTP / Streamable-HTTP / SSE MCP proxy server (`mcp-http-proxy`) |
+| `src/mcp_http/inspect.rs` | JSON-RPC and chunked SSE frame inspection for `mcp-http-proxy` |
+| `src/proxy/mod.rs` | opt-in loopback reverse proxy (`agent-gate proxy` / `run --proxy`) lifecycle and routing |
+| `src/proxy/http.rs` | raw HTTP/1.1 framing, chunked SSE streaming, and upstream relay |
+| `src/proxy/dlp.rs` | outbound secret DLP (`HTTP 403`), gzip rejection (`HTTP 415`), and host allowlist |
+| `src/proxy/usage.rs` | provider token usage extraction for Anthropic, OpenAI, Gemini, and Ollama |
+| `src/proxy/tests.rs` | unit tests for proxy DLP, streaming, and ephemeral lifecycle |
+| `src/broker.rs` | in-memory Secret Broker (`run --broker`, `ASI03`) replacing child env keys with `AG_TOK_*` dummy tokens |
+| `src/sandbox/mod.rs` | OS-level kernel sandbox orchestration (`sandbox --no-net` / `--allow-host`) |
+| `src/sandbox/macos.rs` | macOS Seatbelt (`sandbox-exec`) profile builder and single-port egress restriction |
+| `src/sandbox/linux.rs` | Linux `bubblewrap` (`bwrap`) sandbox argument builder and fail-closed guards |
+| `src/egress.rs` | ephemeral loopback HTTP `CONNECT` / HTTP egress bridge with SSRF and DNS-rebinding guards |
+| `src/impact.rs` | OWASP Agentic Top 10 (`ASI01`–`ASI10`) classification, blast-radius impact, and Posture Grade (`A`–`F`) |
+| `src/report.rs` | redacted guard & token report exporter (`text`, `json`, `csv`, `md`, `sarif`, `--pdf`) |
+| `src/report_html.rs` | print-ready A4 HTML audit report generator (Booktabs layout, inline SVG, `script-src 'none'`) |
+| `src/shell.rs` | `wrap` / `run` and `shell` shim (`-c`, script files, piped `-s`, startup env scrub) |
+| `src/ast.rs` | semantic `rm`/`git` argument normalization and optional `tree-sitter-bash` AST expansion |
+| `src/approval.rs` | Telegram out-of-band approval, fails closed |
+| `src/audit.rs` | hash-chained SHA-256 audit JSONL, O(1) reverse-seek `tail`, verification, redaction, atomic pruning |
+| `src/scan.rs` | pre-install and repo scanner for `SKILL.md`, hooks, MCP configs, and Unicode smuggling |
 | `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
-| `src/tui.rs` | Live Monitor event loop & Guard tab |
-| `src/tui_views.rs` | Live Monitor Tokens & Traffic tab, Settings tab, and Help & About modal |
+| `src/tui.rs` | Live Monitor event loop and Guard tab |
+| `src/tui_views.rs` | Live Monitor Tokens & Traffic tab, Settings tab, and Help & About overlay |
 
 ## Branch Protection & Review
 

@@ -8,15 +8,18 @@ Every error path fails closed. A missing policy, invalid JSON, bad regex, approv
 flowchart LR
     Agent["AI Coding Agent"] -->|PreToolUse / PostToolUse| Hook["agent-gate hook"]
     Agent -->|JSON-RPC stdio| Mcp["agent-gate mcp-proxy"]
+    Agent -->|HTTP / SSE MCP| McpHttp["agent-gate mcp-http-proxy"]
     Agent -->|"$SHELL -c / script"| Shell["agent-gate shell"]
-    Agent -->|OS Kernel Boundary| Sbx["agent-gate sandbox"]
-    Agent -->|HTTP 127.0.0.1:4318| Prx["agent-gate proxy (DLP)"]
-    Hook --> Core["Security Pipeline + Policy + AST"]
+    Agent -->|OS Kernel + --allow-host| Sbx["agent-gate sandbox"]
+    Agent -->|HTTP 127.0.0.1 + --broker| Prx["agent-gate proxy (DLP + Broker)"]
+    Hook --> Core["Central Pipeline + AST + Session Taint"]
     Mcp --> Core
+    McpHttp --> Core
     Shell --> Core
+    Lock["agent-gate.lock"] -.-> Mcp
     Core --> Audit["audit.jsonl (SHA-256 Chain)"]
-    Prx --> Traffic["traffic.jsonl (Tokens Only)"]
-    Audit --> Tui["agent-gate tui"]
+    Prx --> Traffic["traffic.jsonl (Metadata Only)"]
+    Audit --> Tui["agent-gate tui / report"]
     Traffic --> Tui
 ```
 
@@ -118,6 +121,16 @@ agent-gate wrap -- <your-agent-command>
 
 For file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`), `agent-gate` evaluates file paths and skips file body fields (`content`, `new_string`, `patch`, `diff`) for shell command rules. Writing documentation or tests that mention `rm -rf /` passes, while writing to `.env` or `agent-gate.yaml` is blocked. When a write targets persistent agent instruction or memory files (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `.cursorrules`, `.clinerules`, `~/.claude/`, `~/.codex/`), the proposed content is scanned for prompt injection and invisible Unicode smuggling (`ASI06`) and blocked if poisoned.
 
+#### Cross-turn session taint (`ASI01` / `ASI02`)
+
+Single-command rules cannot see a three-step attack where Turn 1 reads an untrusted web page, Turn 2 reads `.env`, and Turn 3 runs `curl` to send it out. `agent-gate` tracks file-locked TTL taint tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` across tool calls:
+
+![How cross-turn session taint stops multi-turn exfiltration](./assets/explainers/session-taint.jpg)
+
+- **Single taint + outbound/exec sink** (`curl`, `wget`, `nc`, `git push`, `WebFetch`): escalates `allow` to `ask` (`session-taint`).
+- **Lethal Trifecta** (`UNTRUSTED_INPUT` + `SENSITIVE_READ` + outbound/exec sink): blocks immediately (`session-taint-trifecta`).
+- **Isolated local commands** (`cargo test`, `ls`, `git status`, `Write README.md`): unaffected with zero false positives.
+
 ---
 
 ### Category B: Protect MCP servers
@@ -142,6 +155,28 @@ What `mcp-proxy` enforces on every stdio session:
 - Returns JSON-RPC `-32000` for blocked calls without forwarding them to the MCP server.
 - Rejects malformed JSON or lines over `4 MiB` with `-32600` (fail closed).
 - Fingerprints `tools/list` definitions to flag mid-session rug pulls (`mcp-rug-pull`) and blocks high-severity prompt injection in `tools/list` and tool outputs in `enforce` mode.
+
+#### Remote HTTP / Streamable-HTTP / SSE MCP proxy
+
+For remote MCP servers accessed over HTTP or SSE instead of stdio, run `mcp-http-proxy` on loopback (`127.0.0.1` only) and point your MCP client at the local URL:
+
+```sh
+agent-gate mcp-http-proxy --upstream https://mcp.example.com/mcp --port 4319
+```
+
+`mcp-http-proxy` gates JSON-RPC `tools/call` through the same central policy engine (`-32000` on block), detects `tools/list` rug pulls (`mcp-rug-pull`), and inspects both JSON responses and chunked SSE streams for indirect prompt injection (`mcp-output-injection`).
+
+#### Supply-chain lockfile (`agent-gate.lock`, `ASI04`)
+
+Pin SHA-256 digests of MCP server commands, local binaries, canonical `tools/list` schemas, and skill/instruction files before trusting a workspace:
+
+```sh
+agent-gate lockfile update --probe          # pin workspace MCP configs, probed tools/list schemas, and skills
+agent-gate lockfile update --global --probe # include global client configs (Claude, Cursor, Zed, Codex)
+agent-gate lockfile verify --probe          # fail non-zero with a deterministic diff on any drift
+```
+
+When `agent-gate.lock` is present, `mcp-proxy` checks live `tools/list` responses against the pinned schema hashes at runtime and fails closed (`-32000`, `mcp-lockfile-drift`) in `enforce` mode if a server mutates its tool definitions.
 
 ---
 
@@ -175,6 +210,8 @@ HTTP/1.1 403 Forbidden
 
 With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux, `bwrap --unshare-net` isolates loopback, so `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
 
+![How OS sandbox egress and Secret Broker keep live API keys out of the agent](./assets/explainers/broker-egress.jpg)
+
 Add extra read-denied directories in `agent-gate.yaml` under `sandbox.deny_read`, or default egress domains under `sandbox.allow_hosts`. Pass `--allow-write <DIR>` to grant write access to an extra path.
 
 ---
@@ -189,7 +226,7 @@ agent-gate tui
 
 #### Guard tab (`[1] Guard`)
 
-![Annotated Live Monitor Guard tab](assets/v1.5/tui-monitor-annotated.png)
+![Annotated Live Monitor Guard tab](assets/v2.0/tui-monitor-annotated.png)
 
 1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
 2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
@@ -198,7 +235,7 @@ agent-gate tui
 
 #### Tokens and background traffic tab (`[2] Tokens & Traffic`)
 
-![Annotated Live Monitor Tokens and Traffic tab](assets/v1.5/tui-tokens-annotated.png)
+![Annotated Live Monitor Tokens and Traffic tab](assets/v2.0/tui-tokens-annotated.png)
 
 1. **Rolling token summary and idle burn alert:** Tracks `1h`, `24h`, and `7d` token totals and highlights background calls (`[BG]`) made while no user activity occurred.
 2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.
@@ -365,6 +402,14 @@ traffic:
 # sandbox:
 #   deny_read:
 #     - ~/Documents/keys
+#   allow_hosts:
+#     - api.anthropic.com
+#
+# broker:
+#   enabled: true
+#   bindings:
+#     - env: MY_INTERNAL_TOKEN
+#       allowed_hosts: [api.internal.example]
 
 rules:
   - name: block-destructive-rm
@@ -381,9 +426,9 @@ rules:
 | --- | --- | --- |
 | `hook` / `shell` / `eval` | `0` | Allowed (or native JSON decision emitted for Claude/Cursor/Gemini) |
 | `hook` / `shell` / `eval` | `2` | Blocked, unapproved `ask`, or fail-closed policy/JSON/audit error |
-| `scan` / `scan-repo` / `doctor` / `audit-verify` | `1` | Security finding, failed health check, or broken hash chain |
-| `mcp-proxy` | `-32000` / `-32600` | Blocked `tools/call` or injection (`-32000`), malformed/oversized JSON-RPC (`-32600`) |
-| `proxy` | `403` / `415` / `429` | Secret DLP or disallowed host (`403`), compressed body (`415`), token budget cap (`429`) |
+| `scan` / `scan-repo` / `doctor` / `audit-verify` / `lockfile verify` | `1` | Security finding, failed health check, broken hash chain, or lockfile drift |
+| `mcp-proxy` / `mcp-http-proxy` | `-32000` / `-32600` | Blocked `tools/call`, lockfile drift, or injection (`-32000`); malformed/oversized JSON-RPC (`-32600`) |
+| `proxy` / `sandbox --allow-host` | `403` / `415` / `429` | Secret DLP, broker host mismatch, or disallowed host (`403`); compressed body (`415`); token budget cap (`429`) |
 
 ---
 

@@ -23,7 +23,7 @@ It runs once per tool call and exits. No background daemon, no open port, no dat
   <img src="./assets/demo.gif" alt="agent-gate v2.0.0 live enforcement demo" width="100%" />
 </div>
 
-*Live walkthrough: semantic flag normalization, AST heredoc expansion, Write content isolation (0 false positives), ASI06 memory guard, OS kernel sandbox (`--allow-host`), secret broker (`--broker`), outbound proxy DLP (`403`/`415`), formal HTML/SARIF reports, and hash-chained audit verification.*
+*Live walkthrough: semantic flag normalization, Write content isolation (0 false positives), OS kernel egress bridge (`--allow-host`), in-memory Secret Broker (`--broker`), `agent-gate.lock` + SHA-256 audit verification, and formal HTML/OWASP report export.*
 
 ## Supported Agents
 
@@ -49,17 +49,23 @@ Works with **any CLI agent or local model** via native hooks, universal MCP wrap
 
 ## How it works
 
+<div align="center">
+  <img src="./assets/explainers/how-it-works.jpg" alt="How agent-gate stops destructive AI tool calls before execution" width="92%" />
+</div>
+
 ```text
-  agent (Hook / MCP stdio / Shell shim / OS Sandbox)
+  agent (Hook / MCP stdio & HTTP-SSE / Shell shim / OS Sandbox --allow-host / Proxy --broker)
       │
-      │  tool call + paths
+      │  tool call + paths + session_id
       ▼
-  central evaluator ──► self-protect → workspace jail → memory guard (ASI06) → circuit breaker → YAML rules
-                             │
-                             ├─ allow → exit 0
-                             ├─ ask   → native prompt or Telegram Approve/Deny
-                             └─ block → exit 2 (or native deny / JSON-RPC error)
+  central evaluator ──► self-protect → workspace jail → memory guard (ASI06)
+                     ──► circuit breaker → YAML rules → session taint (ASI01/02)
+                              │
+                              ├─ allow → exit 0 (or forward / swap brokered key on bound host)
+                              ├─ ask   → native prompt or Telegram Approve/Deny
+                              └─ block → exit 2 / native deny / JSON-RPC -32000 / HTTP 403
       │
+      ├──► agent-gate.lock (pinned MCP schemas & skills — ASI04 runtime drift block)
       ├──► ~/.local/share/agent-gate/audit.jsonl (SHA-256 hash chain + flock)
       └──► optional webhook alert (generic / Slack / Discord)
 ```

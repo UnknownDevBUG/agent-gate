@@ -100,6 +100,10 @@ def main() -> int:
         "assets/report-preview.png",
         "assets/radar-dark.svg",
         "assets/radar-light.svg",
+        "assets/manifest.json",
+        "assets/explainers/how-it-works.jpg",
+        "assets/explainers/broker-egress.jpg",
+        "assets/explainers/session-taint.jpg",
     ):
         asset_path = ROOT / asset
         if not asset_path.exists() or asset_path.stat().st_size == 0:
@@ -137,7 +141,7 @@ def main() -> int:
                 r"^\s{4}(?:#\[[^\n]+\]\n\s{4})*([A-Z][A-Za-z0-9]+)\b", m.group(1), re.M
             )
             cmd_count = len(variants)
-            for rel in ("USAGE.md", "docs/api/README.md", "docs/README.md"):
+            for rel in ("USAGE.md", "docs/api/README.md", "docs/README.md", "docs/manuals/user-guide.md"):
                 p = ROOT / rel
                 if p.exists():
                     txt = p.read_text(encoding="utf-8")
@@ -212,6 +216,20 @@ def main() -> int:
             errors.append(
                 f"src/{rel} exceeds non-test LOC budget ({loc} > {ceiling}); split into a submodule"
             )
+
+    # Verify CONTRIBUTING.md Layout table stays in sync with real src/**/*.rs modules (no missing or deleted files).
+    contributing = ROOT / "CONTRIBUTING.md"
+    if contributing.exists():
+        contrib_txt = contributing.read_text(encoding="utf-8")
+        real_modules = {
+            f"src/{p.relative_to(src_root).as_posix()}"
+            for p in sorted(src_root.rglob("*.rs"))
+        }
+        listed_modules = set(re.findall(r"`(src/[a-zA-Z0-9_./-]+\.rs)`", contrib_txt))
+        for missing in sorted(real_modules - listed_modules):
+            errors.append(f"CONTRIBUTING.md Layout missing source module `{missing}`")
+        for stale in sorted(listed_modules - real_modules):
+            errors.append(f"CONTRIBUTING.md Layout references non-existent module `{stale}`")
 
     if errors:
         for e in errors:

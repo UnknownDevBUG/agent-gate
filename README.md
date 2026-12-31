@@ -324,6 +324,15 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 - **Shell analysis is static:** semantic normalization + `tree-sitter-bash` AST catch pipes, `$(...)`, `sudo`/`env`, `/bin/bash -x -c`, `eval`, and heredocs, but cannot predict dynamic runtime `$VAR` expansion or arbitrary compiled binaries.
 - **Rules need local tuning:** built-in packs (`default`, `strict`, `paranoid`) are baselines—review and adapt them to your workflow.
 
+## Roadmap
+
+Planned milestones from `v1.5.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
+
+- **`v1.5.0`** — Zero-friction UX: ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed & Codex `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20))
+- **`v1.6.0`** — Formal print-ready HTML/PDF, Markdown & SARIF security reports with OWASP impact analysis ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)) + agent memory poisoning guard ([#22](https://github.com/UnknownDevBUG/agent-gate/issues/22))
+- **`v2.0.0`** — Zero-Trust runtime core: `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
+- **`v2.1.0` – `v3.0.0`** — Autonomy Dial (`L0–L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries & signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
+
 ## Star History
 
 <a href="https://star-history.com/#UnknownDevBUG/agent-gate&Date">

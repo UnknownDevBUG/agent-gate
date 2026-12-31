@@ -159,20 +159,23 @@ def main() -> int:
         "main.rs": 1160,
         "mcp.rs": 800,
         "policy.rs": 620,
-        "proxy.rs": 1200,
         "report.rs": 720,
         "scan.rs": 670,
         "tui.rs": 1220,
         "tui_views.rs": 600,
     }
-    for src_file in sorted((ROOT / "src").glob("*.rs")):
+    src_root = ROOT / "src"
+    for src_file in sorted(src_root.rglob("*.rs")):
+        rel = src_file.relative_to(src_root).as_posix()
+        if src_file.name == "tests.rs":
+            continue
         text = src_file.read_text(encoding="utf-8")
         prod = re.split(r"\n#\[cfg\(test\)\]\s*\nmod\s+", text, maxsplit=1)[0]
         loc = len(prod.splitlines())
-        ceiling = legacy_ceilings.get(src_file.name, 500)
+        ceiling = legacy_ceilings.get(rel, 500)
         if loc > ceiling:
             errors.append(
-                f"src/{src_file.name} exceeds non-test LOC budget ({loc} > {ceiling}); split into a submodule"
+                f"src/{rel} exceeds non-test LOC budget ({loc} > {ceiling}); split into a submodule"
             )
 
     if errors:

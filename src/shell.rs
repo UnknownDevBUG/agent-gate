@@ -6,12 +6,21 @@
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
+use crate::broker::SecretBroker;
 use crate::config::{Action, Mode};
 use crate::policy::CompiledPolicy;
 use crate::{alerts, audit, proxy, security};
+
+#[derive(Debug, Clone, Default)]
+pub struct WrapOptions {
+    pub enable_proxy: bool,
+    pub enable_broker: bool,
+    pub proxy_upstream: Option<String>,
+}
 
 const MAX_SHELL_INPUT_BYTES: usize = 1024 * 1024;
 
@@ -112,12 +121,7 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-pub fn run_wrap(
-    policy_path: &Path,
-    command: &[String],
-    enable_proxy: bool,
-    proxy_upstream: Option<String>,
-) -> Result<ExitCode> {
+pub fn run_wrap(policy_path: &Path, command: &[String], opts: WrapOptions) -> Result<ExitCode> {
     let exe = std::env::current_exe().context("cannot resolve agent-gate binary path")?;
     let wrapper = audit::resolve_path(Path::new("~/.local/share/agent-gate/shell-wrapper"));
     if let Some(parent) = wrapper.parent() {
@@ -155,24 +159,31 @@ pub fn run_wrap(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| wrapped_agent_name(&command[0]));
 
-    let ephemeral_proxy = if enable_proxy {
-        // Fail closed when `--proxy` is requested and the policy cannot be loaded.
+    let need_proxy = opts.enable_proxy || opts.enable_broker;
+    let (ephemeral_proxy, active_broker) = if need_proxy {
+        // Fail closed when `--proxy` or `--broker` is requested and the policy cannot be loaded.
         let cfg = crate::load_config(policy_path).with_context(|| {
             format!("cannot load policy for --proxy: {}", policy_path.display())
         })?;
+        let broker = if opts.enable_broker || cfg.broker.enabled {
+            Some(Arc::new(SecretBroker::from_process_env(&cfg.broker)))
+        } else {
+            None
+        };
         let handle = proxy::start_ephemeral(
             cfg.traffic,
             cfg.audit.path,
             proxy::ProxyOptions {
                 host: "127.0.0.1".to_string(),
                 port: 0,
-                upstream: proxy_upstream,
+                upstream: opts.proxy_upstream,
                 agent: Some(wrapped_agent.clone()),
+                broker: broker.as_ref().map(Arc::clone),
             },
         )?;
-        Some(handle)
+        (Some(handle), broker)
     } else {
-        None
+        (None, None)
     };
 
     let mut child = ProcessCommand::new(&command[0]);
@@ -185,6 +196,11 @@ pub fn run_wrap(
     if let Some(ep) = ephemeral_proxy.as_ref() {
         for (k, v) in ep.env_vars() {
             child.env(k, v);
+        }
+    }
+    if let Some(broker) = active_broker.as_ref() {
+        for (k, dummy) in broker.child_env_overrides() {
+            child.env(k, dummy);
         }
     }
 

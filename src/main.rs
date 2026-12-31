@@ -2,9 +2,13 @@ mod alerts;
 mod approval;
 mod ast;
 mod audit;
+mod broker;
+mod cli_ops;
 mod config;
+mod config_allow;
 mod connectors;
 mod doctor;
+mod egress;
 mod impact;
 mod lock;
 mod mcp;
@@ -240,8 +244,11 @@ enum Command {
         /// Start an ephemeral loopback proxy (127.0.0.1:0) with DLP & token tracking for this run
         #[arg(long)]
         proxy: bool,
-        /// Optional default upstream base URL for --proxy (e.g. https://api.deepseek.com)
-        #[arg(long, requires = "proxy")]
+        /// Strip live API keys from child env and inject them only in proxy for bound hosts (implies --proxy)
+        #[arg(long)]
+        broker: bool,
+        /// Optional default upstream base URL for --proxy/--broker (e.g. https://api.deepseek.com)
+        #[arg(long)]
         upstream: Option<String>,
         /// Agent command to run, e.g. `-- claude` or `-- aider`
         #[arg(
@@ -288,8 +295,11 @@ enum Command {
     /// Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap)
     Sandbox {
         /// Cut outbound network access (allows localhost only on macOS, unshared net on Linux)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "allow_host")]
         no_net: bool,
+        /// Allow outbound HTTP/HTTPS only to specified domains via ephemeral egress proxy (repeatable, macOS)
+        #[arg(long = "allow-host", value_name = "DOMAIN", conflicts_with = "no_net")]
+        allow_host: Vec<String>,
         /// Additional writable directory inside the sandbox (repeatable; policy/hooks stay read-only)
         #[arg(long = "allow-write", value_name = "DIR")]
         allow_write: Vec<PathBuf>,
@@ -430,7 +440,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::AuditVerify { file } => run_audit_verify(&policy_path, file),
+        Command::AuditVerify { file } => cli_ops::run_audit_verify(&policy_path, file),
         Command::Hook => run_hook(&policy_path),
         Command::Check => run_check(&policy_path),
         Command::Eval { command, tool } => run_eval(&policy_path, &command, tool.as_deref()),
@@ -440,22 +450,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
             pack,
             force,
         } => run_init(&output, &mode, &pack, force),
-        Command::Scan { path, json } => run_scan(&path, json),
-        Command::ScanInstalled { json } => run_scan_installed(json),
-        Command::ScanRepo { path, json } => run_scan_repo(&path, json),
+        Command::Scan { path, json } => cli_ops::run_scan(&path, json),
+        Command::ScanInstalled { json } => cli_ops::run_scan_installed(json),
+        Command::ScanRepo { path, json } => cli_ops::run_scan_repo(&path, json),
         Command::Logs {
             limit,
             file,
             action,
             json,
-        } => run_logs(&policy_path, limit, file, action.as_deref(), json),
-        Command::ShowConfig { json } => run_show_config(&policy_path, json),
+        } => cli_ops::run_logs(&policy_path, limit, file, action.as_deref(), json),
+        Command::ShowConfig { json } => cli_ops::run_show_config(&policy_path, json),
         Command::McpProxy { command } => mcp::run(&policy_path, &command),
         Command::Wrap {
             proxy,
+            broker,
             upstream,
             command,
-        } => shell::run_wrap(&policy_path, &command, proxy, upstream),
+        } => {
+            if upstream.is_some() && !proxy && !broker {
+                bail!("--upstream requires --proxy or --broker");
+            }
+            shell::run_wrap(
+                &policy_path,
+                &command,
+                shell::WrapOptions {
+                    enable_proxy: proxy,
+                    enable_broker: broker,
+                    proxy_upstream: upstream,
+                },
+            )
+        }
         Command::Shell { args } => shell::run_shell(&policy_path, &args),
         Command::Lock { all } => {
             let cfg = load_config(&policy_path).ok();
@@ -482,34 +506,44 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     port,
                     upstream,
                     agent,
+                    broker: None,
                 },
             )?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Sandbox {
             no_net,
+            allow_host,
             allow_write,
             dry_run,
             command,
         } => {
-            // Fail closed if an existing policy file is invalid so `sandbox.deny_read` is never silently dropped.
-            let deny_read = if policy_path.exists() {
-                load_config(&policy_path)?.sandbox.deny_read
+            // Fail closed if an existing policy file is invalid so `sandbox` controls are never silently dropped.
+            let cfg = if policy_path.exists() {
+                load_config(&policy_path)?
             } else {
-                Vec::new()
+                Config::default()
             };
+            let mut allow_hosts = if no_net {
+                Vec::new()
+            } else {
+                cfg.sandbox.allow_hosts
+            };
+            allow_hosts.extend(allow_host);
             sandbox::run(
                 &policy_path,
                 &sandbox::SandboxOptions {
                     no_net,
                     dry_run,
                     allow_write,
-                    deny_read,
+                    deny_read: cfg.sandbox.deny_read,
+                    allow_hosts,
+                    audit_path: cfg.audit.path,
                 },
                 &command,
             )
         }
-        Command::Tui { tab } => run_tui(&policy_path, &tab),
+        Command::Tui { tab } => cli_ops::run_tui(&policy_path, &tab),
     }
 }
 
@@ -975,169 +1009,4 @@ fn run_init(output: &Path, mode: &str, pack: &str, force: bool) -> Result<ExitCo
     );
     println!("next: run `agent-gate --policy {} check`", output.display());
     Ok(ExitCode::SUCCESS)
-}
-
-fn print_findings(findings: &[scan::Finding], label: &str, json: bool) -> Result<ExitCode> {
-    if json {
-        println!("{}", serde_json::to_string_pretty(findings)?);
-    } else if findings.is_empty() {
-        println!("agent-gate: no findings in {label}");
-    } else {
-        for finding in findings {
-            println!(
-                "{}:{}: [{}] {} — {}",
-                finding.file.display(),
-                finding.line,
-                finding.severity,
-                finding.rule,
-                finding.message
-            );
-        }
-        println!("agent-gate: {} finding(s)", findings.len());
-    }
-    if findings.is_empty() {
-        Ok(ExitCode::SUCCESS)
-    } else {
-        Ok(ExitCode::from(1))
-    }
-}
-
-fn run_scan(path: &Path, json: bool) -> Result<ExitCode> {
-    if !path.exists() {
-        bail!("scan path does not exist: {}", path.display());
-    }
-    let findings = scan::scan_path(path)?;
-    print_findings(&findings, &path.display().to_string(), json)
-}
-
-fn run_scan_installed(json: bool) -> Result<ExitCode> {
-    let home = audit::home_dir().context("cannot determine home directory")?;
-    let cwd = std::env::current_dir().ok();
-    let (targets, findings) = scan::scan_installed(&home, cwd.as_deref())?;
-    if !json {
-        println!(
-            "agent-gate: scanned {} installed agent location(s)",
-            targets.len()
-        );
-    }
-    print_findings(&findings, "installed agent configs/skills", json)
-}
-
-fn run_scan_repo(path: &Path, json: bool) -> Result<ExitCode> {
-    if !path.is_dir() {
-        bail!("repository path is not a directory: {}", path.display());
-    }
-    let (checked, findings) = scan::scan_repo(path)?;
-    if !json {
-        println!(
-            "agent-gate: inspected {checked} repo trust surface(s) in {}",
-            path.display()
-        );
-    }
-    print_findings(&findings, &path.display().to_string(), json)
-}
-
-fn run_logs(
-    policy_path: &Path,
-    limit: usize,
-    file: Option<PathBuf>,
-    action_filter: Option<&str>,
-    json: bool,
-) -> Result<ExitCode> {
-    let config = load_config(policy_path).unwrap_or_default();
-    let path = match file {
-        Some(path) => audit::resolve_path(&path),
-        None => audit::resolve_path(&config.audit.path),
-    };
-    let all_lines = audit::tail(&path, usize::MAX)?;
-    let filtered: Vec<String> = all_lines
-        .into_iter()
-        .filter(|line| match action_filter {
-            None => true,
-            Some(want) => serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|v| {
-                    v.get("action")
-                        .and_then(Value::as_str)
-                        .map(|a| a.eq_ignore_ascii_case(want))
-                })
-                .unwrap_or(false),
-        })
-        .collect();
-    let start = filtered.len().saturating_sub(limit);
-    let lines = &filtered[start..];
-    if lines.is_empty() {
-        println!("agent-gate: no audit entries at {}", path.display());
-        return Ok(ExitCode::SUCCESS);
-    }
-    for line in lines {
-        if json {
-            println!("{line}");
-            continue;
-        }
-        match serde_json::from_str::<Value>(line) {
-            Ok(value) => {
-                let ts = value.get("ts").and_then(Value::as_u64).unwrap_or(0);
-                let action = value.get("action").and_then(Value::as_str).unwrap_or("?");
-                let rule = value.get("rule").and_then(Value::as_str).unwrap_or("-");
-                let command = value.get("command").and_then(Value::as_str).unwrap_or("-");
-                println!("{} {:<5} [{rule}] {command}", audit::format_ts(ts), action);
-            }
-            Err(_) => println!("{line}"),
-        }
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
-fn run_tui(policy_path: &Path, initial_tab: &str) -> Result<ExitCode> {
-    let config = load_config(policy_path).ok();
-    let audit_path = audit::resolve_path(
-        &config
-            .as_ref()
-            .map(|c| c.audit.path.clone())
-            .unwrap_or_else(|| Config::default().audit.path),
-    );
-    tui::run(policy_path, &audit_path, config, initial_tab)?;
-    Ok(ExitCode::SUCCESS)
-}
-
-fn run_show_config(policy_path: &Path, json: bool) -> Result<ExitCode> {
-    let config = load_config(policy_path)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&config)?);
-    } else {
-        print!("{}", serde_yaml_ng::to_string(&config)?);
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
-fn run_audit_verify(policy_path: &Path, file_override: Option<PathBuf>) -> Result<ExitCode> {
-    let path = match file_override {
-        Some(f) => audit::resolve_path(&f),
-        None => {
-            let cfg = load_config(policy_path).unwrap_or_default();
-            audit::resolve_path(&cfg.audit.path)
-        }
-    };
-    let report = audit::verify_chain(&path)?;
-    if report.is_ok() {
-        println!(
-            "agent-gate audit-verify: OK ({} verified, {} legacy, {} total) — {}",
-            report.verified_lines,
-            report.legacy_lines,
-            report.total_lines,
-            path.display()
-        );
-        Ok(ExitCode::SUCCESS)
-    } else {
-        eprintln!(
-            "agent-gate audit-verify: FAILED ({} error(s)) — {}",
-            report.errors.len(),
-            path.display()
-        );
-        for err in &report.errors {
-            eprintln!("  - {err}");
-        }
-        Ok(ExitCode::from(1))
-    }
 }

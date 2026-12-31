@@ -180,18 +180,22 @@ pub fn classify_rule(rule: &str, reason: Option<&str>) -> RuleImpact {
         | "block-edit-env"
         | "block-shell-read-env"
         | "proxy-dlp"
-        | "agent_gate_dlp" => RuleImpact::new(
+        | "agent_gate_dlp"
+        | "proxy-broker"
+        | "agent_gate_broker" => RuleImpact::new(
             ImpactSeverity::Critical,
             "ASI03",
-            "Prevented credential theft or outbound exfiltration of API keys, SSH keys, cloud credentials, or .env secrets.",
-            "Keep `traffic.block_secrets: true`, run agents via `run --proxy`, and rotate any exposed credentials.",
+            "Prevented credential theft, unauthorized brokered-token forwarding, or outbound exfiltration of API keys, SSH keys, cloud credentials, or .env secrets.",
+            "Keep `traffic.block_secrets: true`, run agents via `run --broker`, and rotate any exposed credentials.",
         ),
-        "block-dns-exfil" | "ask-exfil-upload" => RuleImpact::new(
-            ImpactSeverity::High,
-            "ASI03",
-            "Blocked suspected secret or source-code exfiltration over DNS or HTTP file upload.",
-            "Restrict egress with `sandbox --no-net` or `traffic.allowed_hosts`.",
-        ),
+        "block-dns-exfil" | "ask-exfil-upload" | "proxy-egress" | "sandbox-egress" => {
+            RuleImpact::new(
+                ImpactSeverity::High,
+                "ASI03",
+                "Blocked outbound traffic or suspected data exfiltration to a domain or IP outside the egress allowlist.",
+                "Restrict egress with `sandbox --allow-host`, `sandbox --no-net`, or `traffic.allowed_hosts`.",
+            )
+        }
         "workspace-jail" => RuleImpact::new(
             ImpactSeverity::High,
             "ASI07",

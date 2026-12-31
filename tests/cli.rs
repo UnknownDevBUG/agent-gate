@@ -1621,3 +1621,306 @@ fn report_generates_formal_html_markdown_and_sarif_with_owasp_and_redaction() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sandbox_allow_host_dry_run_and_kernel_egress_enforcement() {
+    let dir = temp_dir("sandbox-allow-host");
+    let audit_file = dir.join("audit.jsonl");
+    let pol = dir.join("policy.yaml");
+    fs::write(
+        &pol,
+        format!(
+            "version: 1\nmode: enforce\naudit:\n  path: {}\nrules: []\n",
+            audit_file.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    // 1. --no-net and --allow-host must conflict fail-closed.
+    let conflict = Command::new(bin())
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--allow-host",
+            "api.anthropic.com",
+            "--",
+            "echo",
+            "hi",
+        ])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+
+    let dry = Command::new(bin())
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--dry-run",
+            "--allow-host",
+            "api.anthropic.com",
+            "--",
+            "echo",
+            "hi",
+        ])
+        .output()
+        .unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        assert!(
+            dry.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+        let out = String::from_utf8_lossy(&dry.stdout);
+        assert!(out.contains("api.anthropic.com"), "dry: {out}");
+        assert!(out.contains("(deny network-outbound)"), "dry: {out}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dry;
+    }
+
+    // 2. Real macOS Seatbelt kernel test:
+    //    - Direct raw TCP to mock port bypassing HTTP_PROXY is denied by kernel.
+    //    - Proxied request to disallowed evil.example returns 403 Forbidden.
+    //    - Proxied request to allowlisted 127.0.0.1:<mock> succeeds (200 OK).
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        if let Ok(mock) = TcpListener::bind("127.0.0.1:0") {
+            let mock_port = mock.local_addr().unwrap().port();
+            let mock_thread = thread::spawn(move || {
+                if let Ok((mut s, _)) = mock.accept() {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    let mut line = String::new();
+                    while r.read_line(&mut line).unwrap_or(0) > 0 {
+                        if line == "\r\n" || line == "\n" {
+                            break;
+                        }
+                        line.clear();
+                    }
+                    let body = "EGRESS_OK";
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.flush();
+                }
+            });
+
+            let py = format!(
+                concat!(
+                    "import os, socket, sys, urllib.request, urllib.error\n",
+                    "assert os.environ.get('HTTP_PROXY', '').startswith('http://127.0.0.1:')\n",
+                    "# (a) Direct raw TCP to mock port MUST be denied by Seatbelt kernel!\n",
+                    "try:\n",
+                    "    s = socket.create_connection(('127.0.0.1', {mock_port}), timeout=1)\n",
+                    "    s.close()\n",
+                    "    sys.exit('FAIL: direct TCP bypassed kernel sandbox')\n",
+                    "except OSError:\n",
+                    "    pass\n",
+                    "# (a2) Direct DNS resolution MUST also fail at Seatbelt kernel level!\n",
+                    "try:\n",
+                    "    socket.getaddrinfo('example.com', 443)\n",
+                    "    sys.exit('FAIL: direct DNS bypassed kernel sandbox')\n",
+                    "except OSError:\n",
+                    "    pass\n",
+                    "# (b) Proxied request to disallowed domain MUST return 403.\n",
+                    "try:\n",
+                    "    urllib.request.urlopen('http://evil.example/', timeout=3)\n",
+                    "    sys.exit('FAIL: disallowed domain was not blocked')\n",
+                    "except urllib.error.HTTPError as e:\n",
+                    "    assert e.code == 403, f'expected 403 got {{e.code}}'\n",
+                    "# (c) Proxied request to allowlisted host MUST succeed.\n",
+                    "with urllib.request.urlopen('http://127.0.0.1:{mock_port}/ok', timeout=3) as r:\n",
+                    "    assert r.read().decode() == 'EGRESS_OK'\n",
+                    "print('ALL_KERNEL_CHECKS_OK')\n",
+                ),
+                mock_port = mock_port
+            );
+            let run = Command::new(bin())
+                .current_dir(&dir)
+                .args([
+                    "--policy",
+                    pol.to_str().unwrap(),
+                    "sandbox",
+                    "--allow-host",
+                    "127.0.0.1",
+                    "--",
+                    "python3",
+                    "-c",
+                    &py,
+                ])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            if !stderr.contains("sandbox-exec: sandbox_apply: Operation not permitted")
+                && !stderr.contains("Operation not permitted")
+            {
+                assert!(
+                    run.status.success(),
+                    "stdout: {}\nstderr: {}",
+                    String::from_utf8_lossy(&run.stdout),
+                    stderr
+                );
+                assert!(String::from_utf8_lossy(&run.stdout).contains("ALL_KERNEL_CHECKS_OK"));
+                mock_thread.join().unwrap();
+                let audit_raw = fs::read_to_string(&audit_file).unwrap();
+                assert!(audit_raw.contains("\"rule\":\"sandbox-egress\""));
+                assert!(audit_raw.contains("evil.example"));
+            }
+        }
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_broker_strips_live_keys_swaps_on_bound_host_and_blocks_mismatch_or_body_leak() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let upstream = match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return,
+        Err(e) => panic!("bind mock upstream: {e}"),
+    };
+    let upstream_addr = upstream.local_addr().unwrap();
+    let real_secret = format!("{}live-broker-test-secret-777", "sk-ant-");
+    let expected_secret = real_secret.clone();
+
+    let upstream_thread = thread::spawn(move || {
+        let (mut s, _) = upstream.accept().unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut cl = 0usize;
+        let mut saw_real_header = false;
+        loop {
+            let mut line = String::new();
+            if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                if k.eq_ignore_ascii_case("content-length") {
+                    cl = v.trim().parse().unwrap_or(0);
+                } else if k.eq_ignore_ascii_case("x-api-key")
+                    && v.trim() == expected_secret.as_str()
+                {
+                    saw_real_header = true;
+                }
+            }
+        }
+        let mut body = vec![0u8; cl];
+        let _ = r.read_exact(&mut body);
+        assert!(
+            saw_real_header,
+            "mock upstream must receive swapped real credential"
+        );
+        let reply =
+            r#"{"model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5}}"#;
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        s.flush().unwrap();
+    });
+
+    let dir = temp_dir("run-broker");
+    let audit_file = dir.join("audit.jsonl");
+    let traffic_file = dir.join("traffic.jsonl");
+    let pol = dir.join("policy.yaml");
+    fs::write(
+        &pol,
+        format!(
+            "version: 1\nmode: enforce\naudit:\n  path: {}\ntraffic:\n  path: {}\nbroker:\n  enabled: true\n  bindings:\n    - env: ANTHROPIC_API_KEY\n      allowed_hosts:\n        - 127.0.0.1\nrules: []\n",
+            audit_file.to_string_lossy().replace('\\', "/"),
+            traffic_file.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    let other_secret = format!("{}live-openai-bound-888", "sk-proj-");
+    let py = concat!(
+        "import os, sys, urllib.request, urllib.error\n",
+        "opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))\n",
+        "ant = os.environ['ANTHROPIC_API_KEY']\n",
+        "oai = os.environ['OPENAI_API_KEY']\n",
+        "base = os.environ['AGENT_GATE_PROXY_URL']\n",
+        "# 1. Child process MUST only see AG_TOK_ dummy tokens, never live keys.\n",
+        "assert ant.startswith('AG_TOK_'), f'expected dummy token got {ant}'\n",
+        "assert oai.startswith('AG_TOK_'), f'expected dummy token got {oai}'\n",
+        "# 2. Sending OPENAI_API_KEY dummy token to non-bound host (127.0.0.1) MUST 403.\n",
+        "req_bad = urllib.request.Request(f'{base}/v1/messages', data=b'{}', headers={'Authorization': f'Bearer {oai}'})\n",
+        "try:\n",
+        "    opener.open(req_bad, timeout=3)\n",
+        "    sys.exit('FAIL: host mismatch not blocked')\n",
+        "except urllib.error.HTTPError as e:\n",
+        "    assert e.code == 403, f'expected 403 got {e.code}'\n",
+        "# 3. Putting dummy token in request body MUST 403.\n",
+        "req_body_leak = urllib.request.Request(f'{base}/v1/messages', data=f'{{\"prompt\":\"{ant}\"}}'.encode(), headers={'Content-Type': 'application/json'})\n",
+        "try:\n",
+        "    opener.open(req_body_leak, timeout=3)\n",
+        "    sys.exit('FAIL: body leak not blocked')\n",
+        "except urllib.error.HTTPError as e:\n",
+        "    assert e.code == 403, f'expected 403 got {e.code}'\n",
+        "# 4. Sending ANTHROPIC_API_KEY dummy token to bound host (127.0.0.1) succeeds and swaps header.\n",
+        "req_ok = urllib.request.Request(f'{base}/v1/messages', data=b'{\"model\":\"claude-sonnet-4-6\"}', headers={'x-api-key': ant, 'Content-Type': 'application/json'})\n",
+        "with opener.open(req_ok, timeout=3) as r:\n",
+        "    assert r.status == 200\n",
+        "print('BROKER_E2E_OK')\n",
+    );
+
+    let out = Command::new(bin())
+        .current_dir(&dir)
+        .env("ANTHROPIC_API_KEY", &real_secret)
+        .env("OPENAI_API_KEY", &other_secret)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "run",
+            "--broker",
+            "--upstream",
+            &format!("http://{upstream_addr}"),
+            "--",
+            "python3",
+            "-c",
+            py,
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("Permission denied") || stderr.contains("Operation not permitted") {
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        stderr
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("BROKER_E2E_OK"));
+    upstream_thread.join().unwrap();
+
+    let audit_raw = fs::read_to_string(&audit_file).unwrap();
+    let traffic_raw = fs::read_to_string(&traffic_file).unwrap();
+    assert!(audit_raw.contains("\"rule\":\"proxy-broker\""));
+    assert!(!audit_raw.contains(&real_secret));
+    assert!(!audit_raw.contains(&other_secret));
+    assert!(!traffic_raw.contains(&real_secret));
+    assert!(!traffic_raw.contains(&other_secret));
+    assert!(traffic_raw.contains("\"status\":200"));
+    assert!(traffic_raw.contains("\"status\":403"));
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Domain-Filtered Sandbox Egress Bridge (`agent-gate sandbox --allow-host <DOMAIN>`, `src/egress.rs`, `src/sandbox/`, #23):**
+  - Spawns an ephemeral loopback HTTP `CONNECT` and plain-HTTP egress proxy (`127.0.0.1:0`, torn down on `Drop`), restricts macOS Seatbelt to `(deny network-outbound)` + `(allow network-outbound (remote ip "localhost:<port>"))` (blocking direct raw TCP and direct DNS at kernel level), enforces domain allowlists (`--allow-host` + `sandbox.allow_hosts`), blocks SSRF and DNS rebinding to loopback/RFC1918/link-local metadata IPs unless explicitly allowlisted, and audits every egress allow/block event. Fails closed on Linux `bwrap` where `--unshare-net` isolates loopback.
+- **In-Memory Secret Broker & Credential Injection (`agent-gate run --broker`, `src/broker.rs`, `src/proxy/`, `src/shell.rs`, #24, OWASP `ASI03`):**
+  - Strips live provider credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`, plus custom YAML `broker.bindings`) from the child process environment, injects per-session OS-entropy dummy tokens (`AG_TOK_<32 hex>`), and swaps them inside the local reverse proxy strictly when the upstream host matches the bound allowlist. Fails closed with `HTTP 403 Forbidden` (`proxy-broker`) on host mismatch, unknown tokens, or dummy tokens leaked inside request bodies; never writes real keys to disk or logs.
+
+### Changed
+
+- **Modular Proxy, Sandbox & CLI Layout (`src/proxy/`, `src/sandbox/`, `src/config_allow.rs`, `src/cli_ops.rs`):**
+  - Split `src/proxy.rs` into `src/proxy/{mod,http,usage,dlp,tests}.rs` and `src/sandbox.rs` into `src/sandbox/{mod,macos,linux}.rs`, extracted `src/config_allow.rs` and `src/cli_ops.rs`, and extended `scripts/version-check.py` to enforce the `<= 500` non-test LOC budget recursively across `src/**/*.rs`.
+
 ### Performance
 
 - **O(1) Reverse-Seek `audit::tail` (`src/audit.rs`):** Replaced full-file `audit.jsonl` scanning in `audit::tail` with bounded EOF reverse-chunk seeking, cutting `hook` latency on a 10 MB audit log by **37.7%** (`17.14 ms → 10.67 ms`) and peak RSS by **57.2%** (`18.55 MB → 7.94 MB`).

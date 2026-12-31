@@ -155,9 +155,12 @@ agent-gate sandbox -- claude
 
 # Also block outbound internet egress while keeping 127.0.0.1 reachable for local LLMs
 agent-gate sandbox --no-net -- aider
+
+# Allow outbound HTTP/HTTPS only to specified domains via ephemeral kernel egress bridge (macOS)
+agent-gate sandbox --allow-host api.anthropic.com --allow-host "*.github.com" -- claude
 ```
 
-Example result inside `sandbox --no-net`:
+Example result inside `sandbox --no-net` and `sandbox --allow-host`:
 
 ```text
 $ agent-gate sandbox -- ls ~/.ssh
@@ -165,9 +168,14 @@ ls: /Users/dev/.ssh: Operation not permitted
 
 $ agent-gate sandbox --no-net -- python3 -c "import socket; socket.create_connection(('1.1.1.1',443),2)"
 PermissionError: [Errno 1] Operation not permitted
+
+$ agent-gate sandbox --allow-host api.anthropic.com -- curl -sI https://evil.example
+HTTP/1.1 403 Forbidden
 ```
 
-Add extra read-denied directories in `agent-gate.yaml` under `sandbox.deny_read`. Pass `--allow-write <DIR>` to grant write access to an extra path.
+With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux, `bwrap --unshare-net` isolates loopback, so `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
+
+Add extra read-denied directories in `agent-gate.yaml` under `sandbox.deny_read`, or default egress domains under `sandbox.allow_hosts`. Pass `--allow-write <DIR>` to grant write access to an extra path.
 
 ---
 
@@ -204,7 +212,12 @@ For one-command zero-daemon DLP and token tracking on a single agent run, use `-
 ```sh
 agent-gate run --proxy -- claude
 agent-gate run --proxy --upstream https://api.deepseek.com -- aider
+
+# Strip live API keys from child env and inject them only in proxy for bound hosts (ASI03)
+agent-gate run --broker -- claude
 ```
+
+With `--broker` (or `broker.enabled: true` in `agent-gate.yaml`), the child process only sees ephemeral `AG_TOK_<32 hex>` dummy tokens in `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`, or custom `broker.bindings`. The local proxy swaps dummy tokens for the real key strictly when the upstream host matches the binding. Sending a dummy token to an unbound host or inside a request body fails closed with `HTTP 403 Forbidden` (`proxy-broker`) without leaking or logging the real credential.
 
 Or run the loopback proxy manually (`127.0.0.1` only, no root CA needed):
 

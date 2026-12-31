@@ -97,6 +97,7 @@ def main() -> int:
         "assets/demo.gif",
         "assets/tui-monitor.png",
         "assets/tui-tokens.png",
+        "assets/report-preview.png",
         "assets/radar-dark.svg",
         "assets/radar-light.svg",
     ):

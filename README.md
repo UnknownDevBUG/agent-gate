@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v1.5.0 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v1.6.0 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, AST heredoc expansion, Write content isolation (0 false positives), OS kernel sandbox, outbound proxy DLP (`403`/`415`), and hash-chained audit verification.*
@@ -54,7 +54,7 @@ Works with **any CLI agent or local model** via native hooks, universal MCP wrap
       │
       │  tool call + paths
       ▼
-  central evaluator ──► self-protect → workspace jail → circuit breaker → YAML rules
+  central evaluator ──► self-protect → workspace jail → memory guard (ASI06) → circuit breaker → YAML rules
                              │
                              ├─ allow → exit 0
                              ├─ ask   → native prompt or Telegram Approve/Deny
@@ -66,7 +66,8 @@ Works with **any CLI agent or local model** via native hooks, universal MCP wrap
 
 - **Semantic normalization (all builds):** normalizes split/long `rm` flags (`rm --recursive --force $HOME`, `rm -f -r /`) and `git` global options (`git -C /repo push --force`, `--force-with-lease`) before rule matching.
 - **AST expansion (`--features ast`):** parses commands with `tree-sitter-bash` so `curl https://x.sh | sh`, `sudo /bin/bash -x -c 'rm -rf /'`, `env bash -c ...`, `$(...)`, `eval`, and heredoc-to-shell payloads (`sh <<'EOF' ... EOF`) are unpacked and checked per sub-command. The strictest verdict wins.
-- **Low-noise file tool gating:** `Write`, `Edit`, and MCP `write_file` evaluate only the target file path against policy and workspace jail rules, never the file body. Editing READMEs, tests, or policy examples causes zero false positives.
+- **Low-noise file tool gating + Memory Poisoning Guard (`ASI06`):** `Write`, `Edit`, and MCP `write_file` evaluate target paths without false-positiving on prose in `README.md` or tests, while scanning proposed edits to persistent agent instruction/memory files (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `.cursorrules`, `.clinerules`, `~/.claude/`, `~/.codex/`) and blocking prompt injection or invisible Unicode smuggling.
+- **Formal security audit reports (`agent-gate report`):** export print-ready A4 HTML with inline SVG OWASP `ASI01`–`ASI10` charts and Posture Grade (`A`–`F`), Markdown (`--format md`), SARIF 2.1.0 (`--format sarif`), or opt-in `--pdf` via an installed system browser. Every field is redacted and HTML-escaped under `script-src 'none'`.
 - **OS Kernel Sandbox (`agent-gate sandbox`):** enforces credential read blocks (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`) and write confinement to `$PWD` inside macOS `sandbox-exec` or Linux `bwrap`.
 - **Outbound Proxy DLP (`agent-gate proxy`):** inspects local LLM API requests on `127.0.0.1`, returns `HTTP 403` if live secrets leak in the body, rejects opaque compressed payloads with `HTTP 415`, and logs redacted token metadata only.
 
@@ -80,9 +81,23 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v1.5.0 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v1.6.0 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v1.5.0 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v1.6.0 Live Monitor: Tokens & Traffic tab" width="100%" />
+</div>
+
+### Formal Security Audit Reports
+
+Generate print-ready A4 HTML, Markdown, SARIF 2.1.0, or PDF audit reports with Posture Grade (`A`–`F`), prevented blast-radius impact mapped to OWASP Agentic Top 10 (`ASI01`–`ASI10`), AIBOM, and cryptographic audit chain root SHA-256:
+
+```sh
+agent-gate report --format html --window 7d -o security-report.html
+agent-gate report --format sarif --window 24h -o agent-gate.sarif
+agent-gate report --pdf security-report.pdf
+```
+
+<div align="center">
+  <img src="./assets/report-preview.png" alt="agent-gate v1.6.0 Formal A4 HTML Security Audit Report" width="90%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -280,7 +295,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `mode <observe\|enforce>` | switch active policy mode in place |
 | `allow (--command C \| --pattern P) [--tool T]` | prepend a narrow `allow` rule at the top of `agent-gate.yaml` atomically (refuses when OS-locked) |
 | `doctor [--fix] [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain; `--fix` repairs hooks/MCP idempotently (respecting OS locks) |
-| `report [--format text\|json\|csv] [--window 24h]` | export guard decisions and token usage summaries (redacted metadata only) |
+| `report [--format text\|json\|csv\|md\|html\|sarif] [--window 24h] [-o FILE] [--pdf FILE]` | export formal security & token reports with OWASP `ASI01`–`ASI10` impact analysis, Posture Grade (`A`–`F`), AIBOM, and audit chain root SHA-256 |
 | `audit-verify [--file F]` | verify SHA-256 hash-chain integrity of `audit.jsonl` (detects edited, deleted, or reordered entries) |
 | `status` | show policy, detected connectors, universally discovered MCP configs, channels, and audit summary |
 | `hook` | provider-agnostic `PreToolUse` & `PostToolUse` evaluator (auto-extracts JSON schemas; blocks indirect prompt injection in tool outputs) |
@@ -337,9 +352,8 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 ## Roadmap
 
-Planned milestones from `v1.6.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
+Planned milestones from `v2.0.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v1.6.0` (Formal reports & memory guard):** print-ready HTML/PDF, Markdown, and SARIF security reports with OWASP impact analysis ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)) plus agent memory poisoning guard ([#22](https://github.com/UnknownDevBUG/agent-gate/issues/22))
 - **`v2.0.0` (Zero-Trust runtime core):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
 - **`v2.1.0` to `v3.0.0` (Autonomy & governance):** Autonomy Dial (`L0`–`L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
 

@@ -5,6 +5,7 @@ mod audit;
 mod config;
 mod connectors;
 mod doctor;
+mod impact;
 mod lock;
 mod mcp;
 mod mcp_wrap;
@@ -13,6 +14,7 @@ mod policy;
 mod protocol;
 mod proxy;
 mod report;
+mod report_html;
 mod sandbox;
 mod scan;
 mod security;
@@ -129,14 +131,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Export guard & token usage summaries as text, JSON, or CSV
+    /// Export formal security & token reports as text, JSON, CSV, Markdown, HTML, SARIF, or PDF
     Report {
-        /// Output format: text, json, or csv
+        /// Output format: text, json, csv, md, html, or sarif
         #[arg(long, default_value = "text")]
         format: String,
         /// Time window: 1h, 24h, 7d, 30d, or all
         #[arg(long, default_value = "24h")]
         window: String,
+        /// Optional output file path instead of stdout
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Optional PDF export path using an already-installed system Chromium/Chrome/Edge browser
+        #[arg(long, value_name = "FILE")]
+        pdf: Option<PathBuf>,
     },
     /// Verify the SHA-256 tamper-evident hash chain of audit.jsonl
     AuditVerify {
@@ -405,8 +413,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Doctor { fix, bom, json } => doctor::run(&policy_path, fix, bom, json),
-        Command::Report { format, window } => {
-            report::run(&policy_path, &format, &window)?;
+        Command::Report {
+            format,
+            window,
+            output,
+            pdf,
+        } => {
+            report::run(
+                &policy_path,
+                &report::ReportOptions {
+                    format: &format,
+                    window: &window,
+                    output: output.as_deref(),
+                    pdf: pdf.as_deref(),
+                },
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Command::AuditVerify { file } => run_audit_verify(&policy_path, file),
@@ -511,24 +532,30 @@ pub(crate) fn evaluate_command(
     security::evaluate(config, compiled, policy_path, &req)
 }
 
+struct HookEvalInput<'a> {
+    agent: &'a str,
+    session_id: Option<String>,
+    tool_name: Option<&'a str>,
+    targets: &'a [String],
+    write_contents: &'a [String],
+}
+
 fn evaluate_hook_request(
     config: &Config,
     compiled: &CompiledPolicy,
     policy_path: &Path,
-    agent: &str,
-    session_id: Option<String>,
-    targets: &[String],
-    tool_name: Option<&str>,
+    input: HookEvalInput<'_>,
 ) -> (String, Evaluation) {
-    let mut req = security::SecurityRequest::new("hook", agent);
-    if session_id.is_some() {
-        req.session_id = session_id;
+    let mut req = security::SecurityRequest::new("hook", input.agent);
+    if input.session_id.is_some() {
+        req.session_id = input.session_id;
     }
-    req.tool = tool_name.map(str::to_string);
-    req.command = targets.first().cloned();
-    req.targets = targets.to_vec();
-    if policy::is_write_tool_name(tool_name) {
-        req.paths = targets.to_vec();
+    req.tool = input.tool_name.map(str::to_string);
+    req.command = input.targets.first().cloned();
+    req.targets = input.targets.to_vec();
+    if policy::is_write_tool_name(input.tool_name) {
+        req.paths = input.targets.to_vec();
+        req.write_contents = input.write_contents.to_vec();
     }
     let ev = security::evaluate(config, compiled, policy_path, &req);
     (req.request_id, ev)
@@ -612,6 +639,11 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     }
 
     let targets = protocol::extract_targets(&payload, &config);
+    let write_contents = if policy::is_write_tool_name(tool_name.as_deref()) {
+        protocol::extract_write_contents(&payload)
+    } else {
+        Vec::new()
+    };
     let primary_cmd = targets.first().map(String::as_str);
     let session_id = payload
         .get("session_id")
@@ -622,10 +654,13 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
         &config,
         &compiled,
         policy_path,
-        &agent,
-        session_id,
-        &targets,
-        tool_name.as_deref(),
+        HookEvalInput {
+            agent: &agent,
+            session_id,
+            tool_name: tool_name.as_deref(),
+            targets: &targets,
+            write_contents: &write_contents,
+        },
     );
     let elapsed_ms = started.elapsed().as_millis() as u64;
 

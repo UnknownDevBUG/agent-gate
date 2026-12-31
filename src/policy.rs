@@ -201,6 +201,85 @@ pub fn is_write_tool_name(tool_name: Option<&str>) -> bool {
     })
 }
 
+/// True when `path` targets a persistent AI agent instruction, rule, or memory file (OWASP ASI06).
+/// Explicitly excludes ordinary project docs (`README.md`, `CHANGELOG.md`, `docs/*.md`).
+pub fn is_agent_memory_or_instruction_path(path: &str) -> bool {
+    let norm = path.trim().replace('\\', "/").to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    let trimmed = norm.trim_start_matches("./");
+    let file_name = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    if matches!(
+        file_name,
+        "claude.md"
+            | "agents.md"
+            | "gemini.md"
+            | "memory.md"
+            | ".cursorrules"
+            | ".clinerules"
+            | ".windsurfrules"
+    ) {
+        return true;
+    }
+    if trimmed == ".github/copilot-instructions.md"
+        || trimmed.ends_with("/.github/copilot-instructions.md")
+    {
+        return true;
+    }
+    for dir_marker in [
+        ".cursor/rules/",
+        ".claude/",
+        ".codex/",
+        ".cline/",
+        ".windsurf/rules/",
+        ".agents/skills/",
+    ] {
+        if trimmed.starts_with(dir_marker) || trimmed.contains(&format!("/{dir_marker}")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Guard writes/edits to persistent agent instruction and memory files against prompt injection
+/// and invisible Unicode smuggling (OWASP ASI06). Normal project files (`README.md`, source code)
+/// are unaffected so documentation and tests stay 0-FP.
+pub fn check_memory_poisoning(
+    candidates: &[String],
+    explicit_paths: &[String],
+    write_contents: &[String],
+    tool_name: Option<&str>,
+) -> Option<Evaluation> {
+    if !is_write_tool_name(tool_name) || write_contents.is_empty() {
+        return None;
+    }
+    let target_path = explicit_paths
+        .iter()
+        .chain(candidates.iter())
+        .map(String::as_str)
+        .find(|p| is_agent_memory_or_instruction_path(p))?;
+
+    let source = Path::new(target_path);
+    for text in write_contents {
+        for finding in crate::scan::scan_text(source, text) {
+            if finding.severity == crate::scan::Severity::High
+                && (finding.rule == "prompt-injection" || finding.rule == "unicode-smuggling")
+            {
+                return Some(Evaluation {
+                    action: Action::Block,
+                    rule: Some("memory-poisoning".to_string()),
+                    reason: Some(format!(
+                        "blocked poisoned write to agent instruction/memory file '{target_path}' ({}): {}",
+                        finding.rule, finding.message
+                    )),
+                });
+            }
+        }
+    }
+    None
+}
+
 /// When `workspace_only: true`, block write/edit tools targeting files outside `cwd`.
 pub fn check_workspace_jail(
     candidates: &[String],

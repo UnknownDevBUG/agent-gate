@@ -277,6 +277,11 @@ fn handle_tool_call(
     let summary = mcp_tool_command(payload);
     let targets = mcp_tool_raw_targets(payload, tool_name.as_deref());
     let paths = mcp_tool_paths(payload);
+    let write_contents = if crate::policy::is_write_tool_name(tool_name.as_deref()) {
+        mcp_tool_write_contents(payload)
+    } else {
+        Vec::new()
+    };
     let agent = std::env::var("AGENT_GATE_AGENT")
         .ok()
         .map(|s| s.trim().to_ascii_lowercase())
@@ -287,6 +292,7 @@ fn handle_tool_call(
     req.command = summary.clone();
     req.targets = targets;
     req.paths = paths;
+    req.write_contents = write_contents;
     let mut evaluation = security::evaluate(config, compiled, policy_path, &req);
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
@@ -652,6 +658,14 @@ pub fn mcp_tool_paths(payload: &Value) -> Vec<String> {
         collect_path_leaves(args, &mut out);
     }
     out
+}
+
+/// Extract proposed written content strings from MCP `params.arguments` for ASI06 memory poisoning checks.
+fn mcp_tool_write_contents(payload: &Value) -> Vec<String> {
+    match payload.pointer("/params/arguments") {
+        Some(args) => crate::protocol::extract_write_contents(args),
+        None => Vec::new(),
+    }
 }
 
 fn collect_path_leaves(value: &Value, out: &mut Vec<String>) {

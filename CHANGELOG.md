@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-31
+
+### Added
+
+- **Formal Security Audit Reports & OWASP Impact Engine (`agent-gate report --format html|md|sarif`, `-o`, `--pdf`, #21):**
+  - Added `src/impact.rs` mapping rules and findings to `Critical`/`High`/`Medium`/`Low` severity, OWASP Agentic Top 10 (`ASI01`–`ASI10`), prevented blast-radius impact descriptions, remediation steps, and a deterministic Posture Grade (`A`–`F`).
+  - Added print-ready A4 HTML renderer (`src/report_html.rs`) with inline SVG severity/OWASP charts, AIBOM & doctor control health table, cryptographic audit chain root SHA-256, strict HTML escaping on every dynamic field, `audit::redact`, and `Content-Security-Policy: script-src 'none'` (zero CDNs or scripts).
+  - Added GitHub-Flavored Markdown (`--format md`), valid SARIF 2.1.0 (`--format sarif` for CI and GitHub Code Scanning), `-o/--output FILE`, and opt-in `--pdf FILE` invoking an already-installed system Chromium/Chrome/Edge with an isolated temporary profile (zero bundled PDF engine).
+- **Agent Memory & Instruction File Poisoning Guard (`ASI06`, #22):**
+  - Added `check_memory_poisoning` to the central security pipeline (`src/security.rs`, `src/policy.rs`, `src/protocol.rs`, `src/mcp.rs`) blocking writes/edits containing prompt injection, covert exfiltration directives, or invisible Unicode/BiDi smuggling targeting `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `MEMORY.md`, `.cursorrules`, `.clinerules`, `.windsurfrules`, `.cursor/rules/`, `.claude/`, `.codex/`, `.cline/`, and `.github/copilot-instructions.md` across both Hooks and MCP while preserving zero false positives on ordinary project files (`README.md`, tests).
+  - Expanded `strict`/`paranoid` persistence rules and `scan-repo`/`scan-installed` coverage to include these instruction and memory paths.
+
 ### Changed
 
 - **Comment-Preserving Zed JSONC & Codex TOML MCP Wrapping (#31, thanks `@irakozemoise`):**
   - Replaced the zero-dep text parser in `mcp-wrap` with `jsonc-parser` (CST) and `toml_edit` so Zed JSONC comments/trailing commas and Codex multiline TOML arrays survive `--undo` roundtrips intact.
-  - Made `.agent-gate.bak` backup creation fail-closed before mutating configs, redacted raw file contents from parse errors, and unified `doctor` discovery into single-pass `discover_summaries()`.
+  - Made `.agent-gate.bak` backup creation fail-closed before mutating configs, redacted raw file contents from parse errors, unified `doctor` discovery into single-pass `discover_summaries()`, and deduplicated discovered configs by canonical path.
 
 ## [1.5.0] - 2026-12-31
 

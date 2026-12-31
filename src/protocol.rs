@@ -110,6 +110,49 @@ pub fn extract_targets(payload: &Value, config: &Config) -> Vec<String> {
     out
 }
 
+/// Extract proposed file body/content strings (`FILE_CONTENT_KEYS`) from a Write/Edit hook payload.
+/// Used exclusively by the ASI06 memory/instruction poisoning guard when the target path is a
+/// persistent agent instruction or memory file; never evaluated against shell command rules.
+pub fn extract_write_contents(payload: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_write_contents(payload, 0, &mut out);
+    out
+}
+
+fn collect_write_contents(value: &Value, depth: usize, out: &mut Vec<String>) {
+    if depth > MAX_EXTRACT_DEPTH || out.len() >= MAX_EXTRACT_VALUES {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, val) in map {
+                if out.len() >= MAX_EXTRACT_VALUES {
+                    break;
+                }
+                let key_lower = key.to_ascii_lowercase();
+                if FILE_CONTENT_KEYS.contains(&key_lower.as_str()) {
+                    if let Value::String(s) = val {
+                        push_unique(out, s.clone());
+                    } else if val.is_object() || val.is_array() {
+                        collect_strings(val, depth + 1, out);
+                    }
+                } else if val.is_object() || val.is_array() {
+                    collect_write_contents(val, depth + 1, out);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                if out.len() >= MAX_EXTRACT_VALUES {
+                    break;
+                }
+                collect_write_contents(item, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn extract_dot_path(payload: &Value, path: &str) -> Option<String> {
     let mut current = payload;
     for part in path.split('.').filter(|part| !part.is_empty()) {

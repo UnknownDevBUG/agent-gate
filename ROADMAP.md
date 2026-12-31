@@ -19,18 +19,12 @@ Every release keeps the same core constraints:
 - **`v1.0.0` to `v1.2.0`:** Policy Schema v1, universal hooks, MCP stdio proxy, macOS/Linux OS kernel sandbox, outbound proxy DLP (`HTTP 403`), `scan-repo`, RustSec CVE CI gate.
 - **`v1.3.0`:** Central policy evaluator across hooks/MCP/shell, MCP batch and workspace jail enforcement, kernel `--no-net` isolation, fail-closed kernel audit locking, gzip DLP rejection (`HTTP 415`).
 - **`v1.4.1`:** Semantic `rm`/`git` flag normalization across all builds, heredoc AST expansion, `Write`/`Edit` body content isolation (0 false positives), Claude `WebFetch` hook, `audit.fail_closed`, Public Threat Model (`SECURITY.md`), and security corpus tests.
-- **`v1.5.0` (current):** Ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), idempotent lock-safe `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow CLI and TUI `A` ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed JSONC and Codex TOML `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20)), and `tree-sitter 0.27.3`.
+- **`v1.5.0`:** Ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), idempotent lock-safe `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow CLI and TUI `A` ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed JSONC and Codex TOML `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20)), and `tree-sitter 0.27.3`.
+- **`v1.6.0` (current):** Formal print-ready HTML/PDF, Markdown, and SARIF 2.1.0 security reports with OWASP `ASI01`–`ASI10` impact analysis and Posture Grade (`A`–`F`) ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)), agent memory and instruction poisoning guard (`ASI06`, [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22)), and comment-preserving Zed JSONC / Codex TOML wrapping ([#31](https://github.com/UnknownDevBUG/agent-gate/pull/31)).
 
 ---
 
 ## Planned releases
-
-### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/4): Formal Security Reporting and Memory Guard
-
-| Issue | Priority | Scope | OWASP Agentic |
-| --- | --- | --- | --- |
-| [#21](https://github.com/UnknownDevBUG/agent-gate/issues/21) | P1 | Formal security reports (`--format html\|md\|sarif`, opt-in `--pdf`): print-ready A4 HTML with inline SVG charts, Posture Grade (`A`–`F`), prevented blast-radius impact analysis, AIBOM, audit chain root SHA-256, strict HTML escaping, and CSP `script-src 'none'` | Governance & `ASI09` |
-| [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22) | P1 | Agent memory and instruction file poisoning guard (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.clinerules`, `MEMORY.md`, `~/.claude/`) | `ASI06` |
 
 ### [v2.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/5): Zero-Trust Runtime Core
 

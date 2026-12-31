@@ -54,9 +54,9 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v1.5.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v1.6.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v1.5.0-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v1.6.0-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
@@ -116,7 +116,7 @@ agent-gate wrap -- <your-agent-command>
 
 `wrap` points `SHELL` at `~/.local/share/agent-gate/shell-wrapper`, checks `-c`, script files, and piped `-s` stdin up to `1 MiB`, and strips `BASH_ENV`, `ENV`, `ZDOTDIR`, `CDPATH`, and `BASH_FUNC_*` before starting the real shell.
 
-For file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`), `agent-gate` evaluates file paths and skips file body fields (`content`, `new_string`, `patch`, `diff`). Writing documentation or tests that mention `rm -rf /` passes, while writing to `.env` or `agent-gate.yaml` is blocked.
+For file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`), `agent-gate` evaluates file paths and skips file body fields (`content`, `new_string`, `patch`, `diff`) for shell command rules. Writing documentation or tests that mention `rm -rf /` passes, while writing to `.env` or `agent-gate.yaml` is blocked. When a write targets persistent agent instruction or memory files (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `.cursorrules`, `.clinerules`, `~/.claude/`, `~/.codex/`), the proposed content is scanned for prompt injection and invisible Unicode smuggling (`ASI06`) and blocked if poisoned.
 
 ---
 
@@ -247,6 +247,19 @@ agent-gate audit-verify
 ```
 
 To block tool execution whenever `audit.jsonl` cannot be written, set `audit.fail_closed: true` in `agent-gate.yaml`.
+
+Export formal security audit reports with OWASP Agentic Top 10 (`ASI01`–`ASI10`) prevented impact analysis, Posture Grade (`A`–`F`), AIBOM, and audit chain root SHA-256:
+
+```sh
+agent-gate report --format html --window 7d -o security-report.html
+agent-gate report --format md --window 7d -o security-report.md
+agent-gate report --format sarif --window 24h -o agent-gate.sarif
+agent-gate report --pdf security-report.pdf   # uses an installed system Chromium/Chrome/Edge
+```
+
+Every dynamic value in HTML output is redacted and HTML-escaped under `Content-Security-Policy: script-src 'none'`.
+
+![agent-gate v1.6.0 formal HTML audit report preview](./assets/report-preview.png)
 
 ---
 

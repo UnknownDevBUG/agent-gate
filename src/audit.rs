@@ -18,6 +18,7 @@ pub struct ChainVerifyReport {
     pub total_lines: usize,
     pub verified_lines: usize,
     pub legacy_lines: usize,
+    pub head_hash: Option<String>,
     pub errors: Vec<String>,
 }
 
@@ -263,6 +264,7 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
             total_lines: 0,
             verified_lines: 0,
             legacy_lines: 0,
+            head_hash: None,
             errors: Vec::new(),
         });
     }
@@ -272,6 +274,7 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
         total_lines: 0,
         verified_lines: 0,
         legacy_lines: 0,
+        head_hash: None,
         errors: Vec::new(),
     };
     let mut expected_prev: Option<String> = None;
@@ -335,6 +338,7 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
             }
         }
     }
+    report.head_hash = expected_prev;
     Ok(report)
 }
 

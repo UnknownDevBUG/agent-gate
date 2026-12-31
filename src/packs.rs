@@ -166,13 +166,13 @@ rules:
 
   - name: ask-write-persistence
     tool: Write
-    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.clinerules$|\.windsurfrules$|\.cursor/rules/|\.github/copilot-instructions\.md$|CLAUDE\.md$|AGENTS\.md$|GEMINI\.md$|MEMORY\.md$|\.claude/|\.codex/|\.cline/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
     action: ask
     reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 
   - name: ask-edit-persistence
     tool: Edit
-    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.clinerules$|\.windsurfrules$|\.cursor/rules/|\.github/copilot-instructions\.md$|CLAUDE\.md$|AGENTS\.md$|GEMINI\.md$|MEMORY\.md$|\.claude/|\.codex/|\.cline/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
     action: ask
     reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 "#;
@@ -234,13 +234,13 @@ rules:
 
   - name: ask-write-persistence
     tool: Write
-    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.clinerules$|\.windsurfrules$|\.cursor/rules/|\.github/copilot-instructions\.md$|CLAUDE\.md$|AGENTS\.md$|GEMINI\.md$|MEMORY\.md$|\.claude/|\.codex/|\.cline/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
     action: ask
     reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 
   - name: ask-edit-persistence
     tool: Edit
-    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.cursor/rules/|CLAUDE\.md$|AGENTS\.md$|\.claude/projects/[^/]+/memory/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
+    pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.clinerules$|\.windsurfrules$|\.cursor/rules/|\.github/copilot-instructions\.md$|CLAUDE\.md$|AGENTS\.md$|GEMINI\.md$|MEMORY\.md$|\.claude/|\.codex/|\.cline/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'
     action: ask
     reason: modifying shell startup, git hooks, or agent instruction/memory persistence files
 "#;

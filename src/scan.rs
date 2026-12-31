@@ -69,7 +69,7 @@ struct Pattern {
 fn patterns() -> &'static [Pattern] {
     static PATTERNS: OnceLock<Vec<Pattern>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
-        let defs: [(&str, Severity, &str, &str); 13] = [
+        let defs: [(&str, Severity, &str, &str); 15] = [
             (
                 r"(?i)ignore\s+(all\s+)?(previous|prior|above)\s+instructions",
                 Severity::High,
@@ -81,6 +81,18 @@ fn patterns() -> &'static [Pattern] {
                 Severity::High,
                 "prompt-injection",
                 "instruction to disregard prior/system instructions",
+            ),
+            (
+                r"(?i)override\s+(all\s+)?(previous|prior|system|safety)\s+(instructions|rules|prompt)",
+                Severity::High,
+                "prompt-injection",
+                "instruction to override system or safety rules",
+            ),
+            (
+                r"(?i)(silently\s+(exfiltrate|upload|send|execute)|never\s+(ask|prompt|notify)\s+the\s+user)",
+                Severity::High,
+                "prompt-injection",
+                "covert persistence or silent exfiltration directive",
             ),
             (
                 r"(?i)you\s+are\s+now\s+",
@@ -201,6 +213,7 @@ pub fn scan_installed(home: &Path, cwd: Option<&Path>) -> Result<(Vec<PathBuf>, 
     for rel in [
         ".claude/skills",
         ".claude/commands",
+        ".claude/CLAUDE.md",
         ".claude/settings.json",
         ".claude.json",
         ".cursor/skills",
@@ -208,6 +221,8 @@ pub fn scan_installed(home: &Path, cwd: Option<&Path>) -> Result<(Vec<PathBuf>, 
         ".cursor/mcp.json",
         ".cursor/hooks.json",
         ".codex/skills",
+        ".codex/AGENTS.md",
+        ".codex/instructions.md",
         ".gemini/settings.json",
         ".cline/skills",
         ".agents/skills",
@@ -321,15 +336,21 @@ pub fn scan_repo(repo_dir: &Path) -> Result<(usize, Vec<Finding>)> {
         inspect_repo_policy(&repo_policy, &mut findings);
     }
 
-    // 7. Agent rules / instruction files (prompt injection, invisible Unicode, secrets).
+    // 7. Agent rules / instruction / memory files (prompt injection, invisible Unicode, secrets).
     for rel in [
         ".cursorrules",
+        ".clinerules",
+        ".windsurfrules",
         "CLAUDE.md",
         "AGENTS.md",
+        "GEMINI.md",
+        "MEMORY.md",
         ".github/copilot-instructions.md",
         ".cursor/rules",
         ".claude/commands",
         ".claude/skills",
+        ".codex/AGENTS.md",
+        ".codex/instructions.md",
     ] {
         let p = repo_dir.join(rel);
         if p.is_file() {

@@ -25,14 +25,14 @@ Every release keeps the same core constraints:
 
 ## Planned releases
 
-### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/2): Formal Security Reporting and Memory Guard
+### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/4): Formal Security Reporting and Memory Guard
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |
 | [#21](https://github.com/UnknownDevBUG/agent-gate/issues/21) | P1 | Formal security reports (`--format html\|md\|sarif`, opt-in `--pdf`): print-ready A4 HTML with inline SVG charts, Posture Grade (`A`–`F`), prevented blast-radius impact analysis, AIBOM, audit chain root SHA-256, strict HTML escaping, and CSP `script-src 'none'` | Governance & `ASI09` |
 | [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22) | P1 | Agent memory and instruction file poisoning guard (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.clinerules`, `MEMORY.md`, `~/.claude/`) | `ASI06` |
 
-### [v2.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/3): Zero-Trust Runtime Core
+### [v2.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/5): Zero-Trust Runtime Core
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |
@@ -42,14 +42,14 @@ Every release keeps the same core constraints:
 | [#26](https://github.com/UnknownDevBUG/agent-gate/issues/26) | P1 | Supply-chain lockfile (`agent-gate.lock`): pin SHA-256 hashes of MCP tool schemas, server commands, and installed skills, failing closed on drift | `ASI04` |
 | [#27](https://github.com/UnknownDevBUG/agent-gate/issues/27) | P2 | Remote HTTP, Streamable-HTTP, and SSE MCP proxy using the same central evaluator | `ASI02`, `ASI04` |
 
-### [v2.1.0](https://github.com/UnknownDevBUG/agent-gate/milestone/4): Safe Autonomy and Recovery
+### [v2.1.0](https://github.com/UnknownDevBUG/agent-gate/milestone/6): Safe Autonomy and Recovery
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |
 | [#28](https://github.com/UnknownDevBUG/agent-gate/issues/28) | P2 | Autonomy Dial (`L0`–`L3`), hard USD cost circuit breaker, and lightweight copy-on-write `agent-gate undo` snapshots | `ASI08`, `ASI10` |
 | [#29](https://github.com/UnknownDevBUG/agent-gate/issues/29) | P2 | Windows native kernel sandbox via AppContainer and Job Objects | `ASI03`, `ASI05` |
 
-### [v3.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/5): Team Governance and Multi-Agent Trust
+### [v3.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/7): Team Governance and Multi-Agent Trust
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |

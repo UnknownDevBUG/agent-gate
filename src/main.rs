@@ -29,6 +29,7 @@ mod shell;
 mod taint;
 mod traffic;
 mod tui;
+mod tui_report;
 mod tui_views;
 
 use std::io::Read;
@@ -345,9 +346,9 @@ enum Command {
         )]
         command: Vec<String>,
     },
-    /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings)
+    /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report)
     Tui {
-        /// Initial tab: guard, tokens, or settings
+        /// Initial tab: guard, tokens, settings, or report
         #[arg(long, default_value = "guard")]
         tab: String,
     },

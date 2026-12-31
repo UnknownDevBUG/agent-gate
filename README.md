@@ -86,6 +86,7 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[1] Guard`:** live hook/MCP/shell verdicts, action gauges, per-agent/model breakdown, shield status, and process RSS.
 - **`[2] Tokens & Traffic`:** 2-pane token and outbound API monitor showing `1h`, `24h`, and `7d` usage across local session logs (zero-daemon) and optional `agent-gate proxy`, with `[BG]` idle-burn and DLP `403`/`415` flags.
 - **`[3] Settings`:** view and edit runtime and retention settings (`mode`, `self_protect`, `max_days`, `max_mb`, `idle_mins`) directly in `agent-gate.yaml` (read-only `[LOCKED]` when OS-locked).
+- **`[4] Report`:** live Posture Grade (`A`–`F`), OWASP `ASI01`–`ASI10` breakdown, prevented incidents, and one-key export (`e` / `Enter`) to HTML, PDF, Markdown, SARIF, CSV, JSON, or text (works even while `LOCKED`).
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
@@ -110,7 +111,7 @@ agent-gate report --pdf security-report.pdf
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
 
-Shortcuts: `1`/`2`/`3`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens), `f` filter action, `a` filter agent, `A` Quick-Allow selected event, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
+Shortcuts: `1`–`4`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens or format in Report), `f` filter action / report format, `a` filter agent, `A` Quick-Allow selected event, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `e`/`Enter` export report, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
 
 ## Resource Usage & Benchmarks
 
@@ -125,7 +126,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `9.8 ms` | `10.3 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `144` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `145` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -335,7 +336,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `unlock [--all]` | Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all) |
 | `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
 | `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
-| `tui [--tab <TAB>]` | Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings) |
+| `tui [--tab <TAB>]` | Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report) |
 <!-- END:CLI-TABLE -->
 
 `scan` rules live in `src/scan.rs`. Read them before trusting them.

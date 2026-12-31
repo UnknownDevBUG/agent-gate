@@ -94,8 +94,8 @@ pub struct ExportReport {
     pub bom: Option<AgentBom>,
 }
 
-pub fn run(policy_path: &Path, opts: &ReportOptions<'_>) -> Result<()> {
-    let cutoff = window_cutoff(opts.window, audit::now_unix())?;
+pub fn generate(policy_path: &Path, window: &str) -> Result<ExportReport> {
+    let cutoff = window_cutoff(window, audit::now_unix())?;
     let cfg = crate::load_config(policy_path).unwrap_or_default();
     let doc = doctor::diagnose(policy_path, true).unwrap_or(DoctorReport {
         pass: 0,
@@ -105,39 +105,51 @@ pub fn run(policy_path: &Path, opts: &ReportOptions<'_>) -> Result<()> {
         fixes: None,
         bom: None,
     });
-    let report = build_report(&cfg, &doc, opts.window, cutoff);
+    Ok(build_report(&cfg, &doc, window, cutoff))
+}
 
+/// Write a prebuilt report to disk without touching stdout/stderr (safe inside TUI raw mode).
+pub fn write_export(report: &ExportReport, format: &str, out_path: &Path) -> Result<()> {
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory {}", parent.display()))?;
+    }
+    if format.eq_ignore_ascii_case("pdf") {
+        return export_pdf_via_browser(&report_html::render_html(report), out_path);
+    }
+    let rendered = render_format(report, format)?;
+    fs::write(out_path, rendered.as_bytes())
+        .with_context(|| format!("cannot write report to {}", out_path.display()))
+}
+
+fn render_format(report: &ExportReport, format: &str) -> Result<String> {
+    match format.to_ascii_lowercase().as_str() {
+        "text" | "table" => Ok(render_text(report)),
+        "json" => Ok(format!("{}\n", serde_json::to_string_pretty(report)?)),
+        "csv" => Ok(render_csv(report)),
+        "md" | "markdown" => Ok(render_markdown(report)),
+        "html" => Ok(report_html::render_html(report)),
+        "sarif" => Ok(format!("{}\n", render_sarif(report)?)),
+        other => bail!(
+            "invalid format '{other}' (expected 'text', 'json', 'csv', 'md', 'html', 'sarif', or 'pdf')"
+        ),
+    }
+}
+
+pub fn run(policy_path: &Path, opts: &ReportOptions<'_>) -> Result<()> {
+    let report = generate(policy_path, opts.window)?;
     if let Some(pdf_path) = opts.pdf {
-        let html = report_html::render_html(&report);
-        export_pdf_via_browser(&html, pdf_path)?;
+        write_export(&report, "pdf", pdf_path)?;
         eprintln!("agent-gate: wrote PDF report to {}", pdf_path.display());
         if opts.output.is_none() && opts.format.eq_ignore_ascii_case("text") {
             return Ok(());
         }
     }
-
-    let rendered = match opts.format.to_ascii_lowercase().as_str() {
-        "text" | "table" => render_text(&report),
-        "json" => format!("{}\n", serde_json::to_string_pretty(&report)?),
-        "csv" => render_csv(&report),
-        "md" | "markdown" => render_markdown(&report),
-        "html" => report_html::render_html(&report),
-        "sarif" => format!("{}\n", render_sarif(&report)?),
-        other => bail!(
-            "invalid format '{other}' (expected 'text', 'json', 'csv', 'md', 'html', or 'sarif')"
-        ),
-    };
-
     if let Some(out_path) = opts.output {
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create directory {}", parent.display()))?;
-        }
-        fs::write(out_path, rendered.as_bytes())
-            .with_context(|| format!("cannot write report to {}", out_path.display()))?;
+        write_export(&report, opts.format, out_path)?;
         eprintln!("agent-gate: wrote report to {}", out_path.display());
     } else {
-        print!("{rendered}");
+        print!("{}", render_format(&report, opts.format)?);
     }
     Ok(())
 }

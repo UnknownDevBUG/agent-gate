@@ -26,7 +26,7 @@ use serde_json::Value;
 use crate::config::{Config, Mode};
 use crate::connectors::LiveConnectorSummary;
 use crate::traffic::TrafficRecord;
-use crate::{audit, config, connectors, lock, traffic, tui_views};
+use crate::{audit, config, connectors, lock, traffic, tui_report, tui_views};
 
 const ACTION_FILTERS: [Option<&str>; 5] = [
     None,
@@ -49,6 +49,7 @@ pub enum Tab {
     Guard,
     Tokens,
     Settings,
+    Report,
 }
 
 impl Tab {
@@ -56,6 +57,7 @@ impl Tab {
         match s.trim().to_ascii_lowercase().as_str() {
             "tokens" | "traffic" | "2" => Tab::Tokens,
             "settings" | "config" | "3" => Tab::Settings,
+            "report" | "reports" | "export" | "4" => Tab::Report,
             _ => Tab::Guard,
         }
     }
@@ -64,7 +66,8 @@ impl Tab {
         match self {
             Tab::Guard => Tab::Tokens,
             Tab::Tokens => Tab::Settings,
-            Tab::Settings => Tab::Guard,
+            Tab::Settings => Tab::Report,
+            Tab::Report => Tab::Guard,
         }
     }
 }
@@ -200,6 +203,7 @@ pub struct AppState {
     pub settings_idx: usize,
     pub settings_dirty: bool,
     pub status_msg: Option<String>,
+    pub report: tui_report::ReportTabState,
 }
 
 impl AppState {
@@ -237,6 +241,7 @@ impl AppState {
             settings_idx: 0,
             settings_dirty: false,
             status_msg: None,
+            report: tui_report::ReportTabState::default(),
         }
     }
 
@@ -564,6 +569,9 @@ fn event_loop(
     let mut last_poll = Instant::now();
     let mut last_rss = Instant::now();
     let mut dirty = true;
+    if app.tab == Tab::Report {
+        app.report.ensure_loaded(&app.policy_path.clone());
+    }
 
     loop {
         if !app.paused && last_poll.elapsed() >= REFRESH_INTERVAL {
@@ -643,8 +651,16 @@ fn event_loop(
                         app.policy_locked = lock::is_locked(&app.policy_path);
                         continue;
                     }
+                    KeyCode::Char('4') => {
+                        app.tab = Tab::Report;
+                        app.report.ensure_loaded(&app.policy_path.clone());
+                        continue;
+                    }
                     KeyCode::Tab => {
                         app.tab = app.tab.next();
+                        if app.tab == Tab::Report {
+                            app.report.ensure_loaded(&app.policy_path.clone());
+                        }
                         continue;
                     }
                     KeyCode::Char('p') => {
@@ -653,6 +669,9 @@ fn event_loop(
                     }
                     KeyCode::Char('r') => {
                         reload_data(audit_path, traffic_path, app);
+                        if app.tab == Tab::Report {
+                            app.report.refresh(&app.policy_path.clone());
+                        }
                         app.meta.rss_kb = current_rss_kb();
                         continue;
                     }
@@ -663,6 +682,7 @@ fn event_loop(
                     Tab::Guard => handle_guard_key(key.code, app),
                     Tab::Tokens => handle_tokens_key(key.code, app),
                     Tab::Settings => handle_settings_key(key.code, app),
+                    Tab::Report => tui_report::handle_key(key.code, app),
                 }
             }
             _ => {}
@@ -821,8 +841,9 @@ fn draw(frame: &mut Frame, app: &AppState) {
         Tab::Guard => draw_guard_tab(frame, root[1], app),
         Tab::Tokens => tui_views::draw_tokens_tab(frame, root[1], app),
         Tab::Settings => tui_views::draw_settings_tab(frame, root[1], app),
+        Tab::Report => tui_report::draw_report_tab(frame, root[1], app),
     }
-    draw_footer(frame, root[2], app);
+    tui_report::draw_footer(frame, root[2], app);
 
     if app.show_about {
         tui_views::draw_about_modal(frame);
@@ -1151,56 +1172,6 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &AppState) {
         .wrap(Wrap { trim: false })
         .block(Block::default().borders(Borders::ALL).title(" detail "));
     frame.render_widget(detail, area);
-}
-
-fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let keys: Vec<(&str, &str)> = match app.tab {
-        Tab::Guard => vec![
-            ("1-3", "Tabs"),
-            ("j/k", "Move"),
-            ("f", "Action"),
-            ("a", "Agent"),
-            ("A", "Allow"),
-            ("/", "Search"),
-            ("p", if app.paused { "Resume" } else { "Pause" }),
-            ("r", "Reload"),
-            ("?", "About"),
-            ("q", "Quit"),
-        ],
-        Tab::Tokens => vec![
-            ("1-3", "Tabs"),
-            ("h/l", "Pane"),
-            ("j/k", "Move"),
-            ("w", "Window"),
-            ("b", "BG-only"),
-            ("r", "Reload"),
-            ("?", "About"),
-            ("q", "Quit"),
-        ],
-        Tab::Settings => vec![
-            ("1-3", "Tabs"),
-            ("j/k", "Select"),
-            ("←/→", "Adjust"),
-            ("s", "Save"),
-            ("?", "About"),
-            ("q", "Quit"),
-        ],
-    };
-    let mut spans = Vec::new();
-    for (k, label) in keys {
-        spans.push(Span::styled(
-            format!(" {k} "),
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::DarkGray)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!("{label} "),
-            Style::default().fg(Color::Black).bg(Color::Cyan),
-        ));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 #[cfg(test)]

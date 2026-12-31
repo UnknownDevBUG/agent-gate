@@ -79,6 +79,7 @@ cargo test --features ast
 | `src/scan.rs` | pre-install and repo scanner for `SKILL.md`, hooks, MCP configs, and Unicode smuggling |
 | `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
 | `src/tui.rs` | Live Monitor event loop and Guard tab |
+| `src/tui_report.rs` | Live Monitor Report tab (Posture Grade, OWASP summary, in-TUI export) |
 | `src/tui_views.rs` | Live Monitor Tokens & Traffic tab, Settings tab, and Help & About overlay |
 
 ## Branch Protection & Review

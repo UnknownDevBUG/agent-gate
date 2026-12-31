@@ -21,13 +21,13 @@
 <line x1="410.0" y1="272.0" x2="244.0" y2="272.0" stroke="#d8dee4" stroke-width="0.8"/>
 <line x1="410.0" y1="272.0" x2="292.6" y2="154.6" stroke="#d8dee4" stroke-width="0.8"/>
 <polygon points="410.0,170.9 464.0,218.0 533.3,272.0 509.8,371.8 410.0,403.7 363.0,319.0 316.9,272.0 297.8,159.8" fill="none" stroke="#6e7781" stroke-width="1.6" stroke-dasharray="5 4"/>
-<polygon points="410.0,114.2 527.4,154.6 565.5,272.0 525.7,387.7 410.0,436.9 327.8,354.2 252.8,272.0 299.9,161.9" fill="#0969da" fill-opacity="0.11" stroke="#0969da" stroke-width="2.2"/>
+<polygon points="410.0,114.2 527.4,154.6 565.5,272.0 525.7,387.7 410.0,438.0 326.7,355.3 252.8,272.0 299.9,161.9" fill="#0969da" fill-opacity="0.11" stroke="#0969da" stroke-width="2.2"/>
 <circle cx="410.0" cy="114.2" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <circle cx="527.4" cy="154.6" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <circle cx="565.5" cy="272.0" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <circle cx="525.7" cy="387.7" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
-<circle cx="410.0" cy="436.9" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
-<circle cx="327.8" cy="354.2" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
+<circle cx="410.0" cy="438.0" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
+<circle cx="326.7" cy="355.3" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <circle cx="252.8" cy="272.0" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <circle cx="299.9" cy="161.9" r="3.2" fill="#0969da" stroke="#ffffff" stroke-width="1.2"/>
 <text x="410.0" y="66.0" text-anchor="middle" class="lbl" fill="#1f2328">10 MB Log Speed</text>
@@ -39,9 +39,9 @@
 <text x="551.4" y="403.4" text-anchor="start" class="lbl" fill="#1f2328">CLI Surface</text>
 <text x="551.4" y="418.4" text-anchor="start" class="val" fill="#59636e">25 -&gt; 29 subcommands</text>
 <text x="410.0" y="474.0" text-anchor="middle" class="lbl" fill="#1f2328">Test Suite</text>
-<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#59636e">115 -&gt; 144 passing</text>
+<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#59636e">115 -&gt; 145 passing</text>
 <text x="268.6" y="403.4" text-anchor="end" class="lbl" fill="#1f2328">Modular Hygiene</text>
-<text x="268.6" y="418.4" text-anchor="end" class="val" fill="#59636e">28/40 files &lt;=500 LOC</text>
+<text x="268.6" y="418.4" text-anchor="end" class="val" fill="#59636e">29/41 files &lt;=500 LOC</text>
 <text x="214.0" y="270.0" text-anchor="end" class="lbl" fill="#1f2328">10 MB Peak RSS</text>
 <text x="214.0" y="285.0" text-anchor="end" class="val" fill="#59636e">18.6 -&gt; 8.4 MB (-55%)</text>
 <text x="268.6" y="136.6" text-anchor="end" class="lbl" fill="#1f2328">Binary Footprint</text>

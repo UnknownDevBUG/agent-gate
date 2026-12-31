@@ -55,6 +55,8 @@ pub fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &AppState) {
         tab_span(Tab::Tokens, "[2] Tokens & Traffic"),
         Span::raw(" "),
         tab_span(Tab::Settings, "[3] Settings"),
+        Span::raw(" "),
+        tab_span(Tab::Report, "[4] Report"),
         Span::raw("  "),
         lock_badge,
         Span::raw("   "),
@@ -530,11 +532,11 @@ pub fn draw_about_modal(frame: &mut Frame) {
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  1 / 2 / 3 / Tab   Switch tabs (Guard / Tokens & Traffic / Settings)"),
+        Line::from("  1-4 / Tab         Switch tabs (Guard / Tokens / Settings / Report)"),
         Line::from("  j / k / Arrows    Move selection (h/l switches panes in Tokens)"),
         Line::from("  f / a / / / c     Filter action, agent, search, clear (Guard)"),
-        Line::from("  w / b             Cycle time window (1h/24h/7d) / [BG] only (Tokens)"),
-        Line::from("  Left/Right / s    Adjust setting / save agent-gate.yaml (Settings)"),
+        Line::from("  w / b             Cycle time window / [BG] only (Tokens & Report)"),
+        Line::from("  Left/Right / s/e  Adjust & save (Settings) / format & export (Report)"),
         Line::from("  p / r / ? / q     Pause live poll / Reload / Help & About / Quit"),
     ];
     frame.render_widget(

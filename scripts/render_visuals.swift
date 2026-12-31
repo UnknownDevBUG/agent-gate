@@ -161,8 +161,8 @@ func renderGuardTUI(outPath: String) {
 
     drawSpans(x: 84, yTop: 136, totalH: h, fontSize: 25, spans: [
         Span(" [1] Guard ", bgBody, bg: cCyan, bold: true),
-        Span("   [2] Tokens & Traffic    [3] Settings        ", cText),
-        Span("agent-gate \(verTag)   [?] About", cDim),
+        Span("  [2] Tokens & Traffic   [3] Settings   [4] Report      ", cText),
+        Span("agent-gate \(verTag)  [?] About", cDim),
     ])
 
     drawBox(x: 84, yTop: 186, w: 738, h: 204, totalH: h, title: "agent-gate monitor")
@@ -271,7 +271,7 @@ func renderGuardTUI(outPath: String) {
     ])
 
     drawSpans(x: 84, yTop: 1172, totalH: h, fontSize: 22, spans: [
-        Span(" 1-3 ", bgBody, bg: cSelBg, bold: true), Span(" Tabs ", bgBody, bg: cCyan), Span(" "),
+        Span(" 1-4 ", bgBody, bg: cSelBg, bold: true), Span(" Tabs ", bgBody, bg: cCyan), Span(" "),
         Span(" j/k ", bgBody, bg: cSelBg, bold: true), Span(" Move ", bgBody, bg: cCyan), Span(" "),
         Span(" f ", bgBody, bg: cSelBg, bold: true), Span(" Action ", bgBody, bg: cCyan), Span(" "),
         Span(" a ", bgBody, bg: cSelBg, bold: true), Span(" Agent ", bgBody, bg: cCyan), Span(" "),
@@ -300,10 +300,10 @@ func renderTokensTUI(outPath: String) {
     drawChrome(w: w, h: h, title: "agent-gate tui — Live Monitor (Tokens & Traffic)")
 
     drawSpans(x: 84, yTop: 136, totalH: h, fontSize: 25, spans: [
-        Span(" [1] Guard   ", cText),
+        Span(" [1] Guard  ", cText),
         Span(" [2] Tokens & Traffic ", bgBody, bg: cCyan, bold: true),
-        Span("   [3] Settings        ", cText),
-        Span("agent-gate \(verTag)   [?] About", cDim),
+        Span("   [3] Settings   [4] Report      ", cText),
+        Span("agent-gate \(verTag)  [?] About", cDim),
     ])
 
     drawBox(x: 84, yTop: 186, w: 1960, h: 142, totalH: h, title: "token & background traffic summary")
@@ -393,7 +393,7 @@ func renderTokensTUI(outPath: String) {
     ])
 
     drawSpans(x: 84, yTop: 1172, totalH: h, fontSize: 22, spans: [
-        Span(" 1-3 ", bgBody, bg: cSelBg, bold: true), Span(" Tabs ", bgBody, bg: cCyan), Span(" "),
+        Span(" 1-4 ", bgBody, bg: cSelBg, bold: true), Span(" Tabs ", bgBody, bg: cCyan), Span(" "),
         Span(" h/l ", bgBody, bg: cSelBg, bold: true), Span(" Pane ", bgBody, bg: cCyan), Span(" "),
         Span(" j/k ", bgBody, bg: cSelBg, bold: true), Span(" Move ", bgBody, bg: cCyan), Span(" "),
         Span(" w ", bgBody, bg: cSelBg, bold: true), Span(" Window ", bgBody, bg: cCyan), Span(" "),

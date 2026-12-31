@@ -218,10 +218,11 @@ Add extra read-denied directories in `agent-gate.yaml` under `sandbox.deny_read`
 
 ### Category D: Monitor live events, tokens, and outbound secret DLP
 
-Open the 3-tab terminal monitor with zero background daemon overhead (`0 MB` when closed):
+Open the 4-tab terminal monitor with zero background daemon overhead (`0 MB` when closed):
 
 ```sh
 agent-gate tui
+agent-gate tui --tab report   # open directly on [4] Report to preview OWASP impact & export
 ```
 
 #### Guard tab (`[1] Guard`)
@@ -241,6 +242,10 @@ agent-gate tui
 2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.
 3. **Per-request ledger:** Separates local session logs (`log`) from live proxy calls (`prx`), showing model, input/output tokens, `[BG]` flag, and endpoint path.
 4. **Metadata-only request detail:** Displays provider, HTTP status, latency, and cache tokens. API keys and prompt bodies are never written to disk.
+
+#### Report & Export tab (`[4] Report`)
+
+Press `4` (or launch `agent-gate tui --tab report`) to inspect your live Security Posture Grade (`A`–`F`), SHA-256 audit chain status, OWASP Agentic Top 10 (`ASI01`–`ASI10`) bars, and prevented incidents without leaving the terminal. Press `w` to cycle windows (`7d`, `24h`, `1h`, `30d`, `all`), `f` or `←`/`→` to pick a format (`HTML`, `PDF`, `Markdown`, `SARIF`, `CSV`, `JSON`, `Text`), and `e` or `Enter` to export a redacted report file into the current directory (works even when `agent-gate.yaml` is OS-locked).
 
 #### Outbound proxy DLP and token budgets
 

@@ -105,6 +105,15 @@ def main() -> int:
         if not asset_path.exists() or asset_path.stat().st_size == 0:
             errors.append(f"Required README visual asset missing or empty: {asset}")
 
+    # Radar SVG charts must reflect the current release version (no stale v1.5.0 chart on v1.6.1).
+    for svg_rel in ("assets/radar-dark.svg", "assets/radar-light.svg"):
+        svg_path = ROOT / svg_rel
+        if svg_path.exists():
+            if f"v{ver}" not in svg_path.read_text(encoding="utf-8"):
+                errors.append(
+                    f"{svg_rel} does not reference current release v{ver} (regenerate radar SVG)"
+                )
+
     # Internal docs drift guard (runs only in private checkout where docs/ exists).
     internal_version_docs = (
         "docs/product/README.md",
@@ -135,6 +144,20 @@ def main() -> int:
                     if f"{cmd_count} subcommands" not in txt and f"{cmd_count} คำสั่ง" not in txt:
                         errors.append(
                             f"{rel} CLI subcommand count drifted from src/main.rs ({cmd_count})"
+                        )
+            # Verify README.md documents every CLI subcommand and key public flags from src/main.rs.
+            if readme.exists():
+                readme_txt = readme.read_text(encoding="utf-8")
+                for variant in variants:
+                    kebab = re.sub(r"(?<!^)([A-Z])", r"-\1", variant).lower()
+                    if f"`{kebab}" not in readme_txt:
+                        errors.append(
+                            f"README.md missing CLI subcommand `{kebab}` defined in src/main.rs"
+                        )
+                for flag in ("--allow-host", "--broker", "--proxy", "--pdf", "--fix", "--bom", "--no-net"):
+                    if flag not in readme_txt:
+                        errors.append(
+                            f"README.md missing CLI flag `{flag}` defined in src/main.rs"
                         )
 
     err_doc = ROOT / "docs/reference/error-codes.md"

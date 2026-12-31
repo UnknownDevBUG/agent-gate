@@ -1,5 +1,6 @@
 //! Formal print-ready A4 HTML security report renderer (`agent-gate report --format html`).
 //!
+//! Typographic print layout (Booktabs tables, frameless inline SVG bars, zero card clutter).
 //! Security guarantees:
 //! - Strict `html_escape` on every dynamic field (immune to XSS from untrusted commands/paths).
 //! - Strict `Content-Security-Policy` with `script-src 'none'` and zero external network/CDN loads.
@@ -33,24 +34,24 @@ fn safe(input: &str) -> String {
     html_escape(&audit::redact(input))
 }
 
-/// Render a standalone, print-ready A4 HTML audit report with inline SVG charts.
+/// Render a standalone, print-ready A4 HTML audit report with frameless inline SVG bars.
 pub fn render_html(r: &ExportReport) -> String {
-    let mut html = String::with_capacity(16_384);
+    let mut html = String::with_capacity(14_336);
     let version = env!("CARGO_PKG_VERSION");
-    let chain_badge = if r.audit_chain.verified {
+    let chain_status = if r.audit_chain.verified {
         "VERIFIED"
     } else {
         "FAILED"
     };
-    let chain_class = if r.audit_chain.verified {
-        "badge-ok"
+    let chain_cls = if r.audit_chain.verified {
+        "st-pass"
     } else {
-        "badge-crit"
+        "st-crit"
     };
-    let grade_class = match r.posture.grade {
-        "A" | "B" => "grade-strong",
-        "C" => "grade-mod",
-        _ => "grade-weak",
+    let grade_cls = match r.posture.grade {
+        "A" | "B" => "st-pass",
+        "C" => "st-high",
+        _ => "st-crit",
     };
 
     let _ = write!(
@@ -63,171 +64,136 @@ pub fn render_html(r: &ExportReport) -> String {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; base-uri 'none'; form-action 'none';">
 <title>agent-gate Security Audit Report ({window})</title>
 <style>
-  @page {{ size: A4; margin: 14mm 15mm; }}
+  @page {{ size: A4; margin: 15mm 16mm; }}
   * {{ box-sizing: border-box; }}
-  :root {{
-    --ink: #111827;
-    --ink-muted: #475569;
-    --paper: #ffffff;
-    --surface: #f8fafc;
-    --line: #dbe2ea;
-    --accent: #0f5132;
-    --accent-soft: #ecfdf5;
-    --crit: #991b1b;
-    --crit-soft: #fef2f2;
-    --high: #b45309;
-    --high-soft: #fffbeb;
-    --med: #0369a1;
-    --med-soft: #f0f9ff;
-    --low: #475569;
-    --low-soft: #f1f5f9;
-  }}
   html, body {{
-    margin: 0; padding: 0; background: #eef2f6; color: var(--ink);
+    margin: 0; padding: 0; background: #ffffff; color: #111827;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    font-size: 13px; line-height: 1.5;
+    font-size: 12.5px; line-height: 1.5;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }}
-  .page {{
-    max-width: 960px; margin: 20px auto; background: var(--paper);
-    border: 1px solid var(--line); padding: 32px 36px;
+  main {{
+    max-width: 860px; margin: 0 auto; padding: 34px 36px 40px;
   }}
   @media print {{
-    html, body {{ background: var(--paper); font-size: 11px; }}
-    .page {{ max-width: none; margin: 0; border: 0; padding: 0; }}
+    html, body {{ font-size: 10.5px; }}
+    main {{ max-width: none; padding: 0; }}
     section {{ break-inside: avoid; }}
     tr {{ break-inside: avoid; }}
   }}
-  header.masthead {{
-    border-top: 4px solid var(--accent);
-    border-bottom: 1px solid var(--line);
-    padding: 16px 0 18px; margin-bottom: 22px;
-    display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap;
-  }}
-  .eyebrow {{
-    font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--accent); margin-bottom: 4px;
+  header.doc-head {{
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap;
+    border-bottom: 2px solid #111827; padding-bottom: 14px; margin-bottom: 22px;
   }}
   h1 {{
     font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-    font-size: 26px; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink);
+    font-size: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 3px; color: #111827;
   }}
-  .meta-grid {{
-    display: grid; grid-template-columns: repeat(2, auto); gap: 4px 18px;
-    font-size: 11.5px; color: var(--ink-muted); text-align: right;
+  .subtitle {{ margin: 0; font-size: 12px; color: #4b5563; }}
+  dl.meta {{
+    display: grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 0;
+    font-size: 11px; color: #4b5563;
   }}
-  .meta-grid strong {{ color: var(--ink); font-weight: 600; }}
-  .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }}
+  dl.meta dt {{ text-align: right; }}
+  dl.meta dd {{ margin: 0; color: #111827; font-weight: 600; }}
+  .mono {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }}
   h2 {{
     font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-    font-size: 16px; font-weight: 700; color: var(--ink);
-    border-bottom: 1px solid var(--line); padding-bottom: 5px; margin: 24px 0 12px;
+    font-size: 15px; font-weight: 700; color: #111827;
+    margin: 26px 0 10px; padding-bottom: 4px; border-bottom: 1px solid #d1d5db;
   }}
-  .exec-split {{
-    display: grid; grid-template-columns: 200px 1fr; gap: 20px; align-items: stretch;
+  table.ledger {{
+    width: 100%; border-collapse: collapse; margin: 8px 0 12px;
+    border-top: 1.5px solid #111827; border-bottom: 1px solid #d1d5db;
   }}
-  @media (max-width: 680px) {{ .exec-split {{ grid-template-columns: 1fr; }} }}
-  .grade-panel {{
-    border: 1px solid var(--line); background: var(--surface); padding: 16px;
-    display: flex; flex-direction: column; justify-content: space-between;
+  table.ledger td {{
+    padding: 9px 10px 9px 0; border: 0; vertical-align: baseline;
   }}
-  .grade-letter {{
-    font-family: Georgia, "Times New Roman", serif; font-size: 48px; font-weight: 700; line-height: 1;
+  .metric-k {{
+    display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7280;
   }}
-  .grade-strong {{ color: var(--accent); }}
-  .grade-mod {{ color: var(--high); }}
-  .grade-weak {{ color: var(--crit); }}
-  .kpi-strip {{
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px;
+  .metric-v {{
+    display: block; font-size: 18px; font-weight: 700; color: #111827;
+    font-variant-numeric: tabular-nums; margin-top: 1px;
   }}
-  @media (max-width: 680px) {{ .kpi-strip {{ grid-template-columns: repeat(2, 1fr); }} }}
-  .kpi {{
-    border: 1px solid var(--line); padding: 10px 12px; background: var(--paper);
+  .prose {{ margin: 0 0 10px; color: #374151; max-width: 74ch; }}
+  .sev-line {{
+    margin: 0 0 12px; font-size: 11.5px; color: #374151;
+    font-variant-numeric: tabular-nums;
   }}
-  .kpi-label {{ font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-muted); }}
-  .kpi-val {{ font-size: 20px; font-weight: 700; color: var(--ink); margin-top: 2px; font-variant-numeric: tabular-nums; }}
-  .summary-copy {{ margin: 0; color: var(--ink-muted); max-width: 68ch; }}
-  .badge {{
-    display: inline-block; padding: 1px 7px; font-size: 10.5px; font-weight: 700;
-    letter-spacing: 0.04em; border-radius: 3px; border: 1px solid transparent;
+  .st-crit {{ color: #991b1b; font-weight: 700; }}
+  .st-high {{ color: #9a3412; font-weight: 700; }}
+  .st-med {{ color: #1f2937; font-weight: 600; }}
+  .st-low {{ color: #6b7280; font-weight: 600; }}
+  .st-pass {{ color: #166534; font-weight: 700; }}
+  table.data {{
+    width: 100%; border-collapse: collapse; margin: 8px 0 6px; font-size: 11.5px;
+    border-top: 1.5px solid #111827; border-bottom: 1.5px solid #111827;
   }}
-  .badge-ok {{ background: var(--accent-soft); color: var(--accent); border-color: #a7f3d0; }}
-  .badge-crit {{ background: var(--crit-soft); color: var(--crit); border-color: #fecaca; }}
-  .badge-high {{ background: var(--high-soft); color: var(--high); border-color: #fde68a; }}
-  .badge-med {{ background: var(--med-soft); color: var(--med); border-color: #bae6fd; }}
-  .badge-low {{ background: var(--low-soft); color: var(--low); border-color: var(--line); }}
-  table {{ width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 12px; }}
-  th {{
-    text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em;
-    color: var(--ink-muted); background: var(--surface);
-    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 7px 8px;
+  table.data th {{
+    text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.05em; color: #374151;
+    padding: 7px 8px 7px 0; border-bottom: 1px solid #111827; background: transparent;
   }}
-  td {{ border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }}
-  td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
-  .cmd {{ font-size: 11px; color: var(--ink-muted); word-break: break-all; display: block; margin-top: 2px; }}
-  .chart-wrap {{
-    border: 1px solid var(--line); background: var(--paper); padding: 14px 16px; margin: 10px 0 14px;
+  table.data td {{
+    padding: 7px 8px 7px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top;
   }}
-  .chart-title {{ font-size: 11.5px; font-weight: 700; color: var(--ink); margin-bottom: 8px; }}
-  .remediation {{ padding-left: 18px; margin: 6px 0; }}
-  .remediation li {{ margin-bottom: 6px; }}
+  table.data tbody tr:last-child td {{ border-bottom: 0; }}
+  table.data th.num, table.data td.num {{ text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; }}
+  .sub {{ display: block; font-size: 10.5px; color: #6b7280; margin-top: 2px; overflow-wrap: break-word; }}
+  .sub.mono {{ word-break: break-all; }}
+  .svg-block {{ margin: 4px 0 14px; }}
+  ol.remediation {{ margin: 6px 0; padding-left: 18px; color: #1f2937; }}
+  ol.remediation li {{ margin-bottom: 5px; }}
   footer.attest {{
-    margin-top: 28px; padding-top: 12px; border-top: 2px solid var(--ink);
-    font-size: 11px; color: var(--ink-muted); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    margin-top: 28px; padding-top: 10px; border-top: 1.5px solid #111827;
+    font-size: 10.5px; color: #4b5563;
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   }}
 </style>
 </head>
 <body>
-<main class="page">
-  <header class="masthead">
+<main>
+  <header class="doc-head">
     <div>
-      <div class="eyebrow">AI Agent Runtime Security Assessment</div>
       <h1>agent-gate Security Audit Report</h1>
+      <p class="subtitle">Runtime policy enforcement, prevented blast radius, and audit chain integrity</p>
     </div>
-    <div class="meta-grid">
-      <span>Window</span><strong class="mono">{window}</strong>
-      <span>Generated (UTC)</span><strong class="mono">{generated}</strong>
-      <span>Engine</span><strong class="mono">agent-gate v{version}</strong>
-      <span>Audit Chain</span><span><span class="badge {chain_class}">{chain_badge}</span></span>
-    </div>
+    <dl class="meta">
+      <dt>Window</dt><dd class="mono">{window}</dd>
+      <dt>Generated (UTC)</dt><dd class="mono">{generated}</dd>
+      <dt>Engine</dt><dd class="mono">agent-gate v{version}</dd>
+      <dt>Audit Chain</dt><dd class="mono {chain_cls}">{chain_status} ({verified_lines}/{total_lines})</dd>
+    </dl>
   </header>
 
   <section aria-label="Executive Summary">
-    <h2>1. Executive Posture Summary</h2>
-    <div class="exec-split">
-      <div class="grade-panel">
-        <div>
-          <div class="kpi-label">Posture Grade</div>
-          <div class="grade-letter {grade_class}">{grade}</div>
-          <div style="font-weight:600;margin-top:2px;">{score}/100 &middot; {label}</div>
-        </div>
-        <div style="margin-top:12px;font-size:11px;color:var(--ink-muted);">
-          Chain entries: <strong class="mono">{verified_lines}/{total_lines}</strong>
-        </div>
-      </div>
-      <div>
-        <div class="kpi-strip">
-          <div class="kpi"><div class="kpi-label">Guard Events</div><div class="kpi-val">{events}</div></div>
-          <div class="kpi"><div class="kpi-label">Blocked</div><div class="kpi-val">{blocks}</div></div>
-          <div class="kpi"><div class="kpi-label">Ask / Escalated</div><div class="kpi-val">{asks}</div></div>
-          <div class="kpi"><div class="kpi-label">API Tokens</div><div class="kpi-val">{tokens}</div></div>
-        </div>
-        <p class="summary-copy">{summary}</p>
-      </div>
-    </div>
+    <h2>1. Executive Summary</h2>
+    <table class="ledger" role="presentation">
+      <tr>
+        <td><span class="metric-k">Posture</span><span class="metric-v {grade_cls}">{grade} ({score}/100)</span></td>
+        <td><span class="metric-k">Guard Events</span><span class="metric-v">{events}</span></td>
+        <td><span class="metric-k">Blocked</span><span class="metric-v">{blocks}</span></td>
+        <td><span class="metric-k">Ask / Warn</span><span class="metric-v">{asks}</span></td>
+        <td><span class="metric-k">API Tokens</span><span class="metric-v">{tokens}</span></td>
+      </tr>
+    </table>
+    <p class="prose">{summary}</p>
   </section>
 "#,
         window = safe(&r.window),
         generated = safe(&r.generated_at),
         version = html_escape(version),
-        chain_class = chain_class,
-        chain_badge = chain_badge,
-        grade_class = grade_class,
-        grade = html_escape(r.posture.grade),
-        score = r.posture.score,
-        label = html_escape(r.posture.label),
+        chain_cls = chain_cls,
+        chain_status = chain_status,
         verified_lines = r.audit_chain.verified_lines,
         total_lines = r.audit_chain.total_lines,
+        grade_cls = grade_cls,
+        grade = html_escape(r.posture.grade),
+        score = r.posture.score,
         events = r.total_guard_events,
         blocks = r.total_blocks,
         asks = r.total_asks,
@@ -244,10 +210,7 @@ pub fn render_html(r: &ExportReport) -> String {
     let _ = write!(
         html,
         r#"  <footer class="attest">
-    <div>
-      <strong>Audit Chain Root SHA-256:</strong>
-      <span class="mono">{root_sha}</span>
-    </div>
+    <div><strong>Audit Chain Root SHA-256:</strong> <span class="mono">{root_sha}</span></div>
     <div>Verify locally: <span class="mono">agent-gate audit-verify</span></div>
   </footer>
 </main>
@@ -261,45 +224,58 @@ pub fn render_html(r: &ExportReport) -> String {
 
 fn render_impact_section(html: &mut String, r: &ExportReport) {
     html.push_str(
-        r#"  <section aria-label="Prevented Blast-Radius Impact">
-    <h2>2. Prevented Blast-Radius &amp; OWASP Agentic Top 10 Impact</h2>
+        r#"  <section aria-label="Prevented Incidents and OWASP Impact">
+    <h2>2. Prevented Incidents &amp; OWASP Agentic Top 10 Impact</h2>
 "#,
     );
 
     if r.incidents.is_empty() {
         html.push_str(
-            r#"    <p class="summary-copy">No blocked or escalated security incidents recorded in the selected window.</p>
+            r#"    <p class="prose">No blocked or escalated incidents recorded in the selected window.</p>
   </section>
 "#,
         );
         return;
     }
 
-    html.push_str(&render_severity_svg(r));
+    let (mut crit, mut high, mut med, mut low) = (0usize, 0usize, 0usize, 0usize);
+    for inc in &r.incidents {
+        match inc.severity {
+            ImpactSeverity::Critical => crit += inc.count,
+            ImpactSeverity::High => high += inc.count,
+            ImpactSeverity::Medium => med += inc.count,
+            ImpactSeverity::Low => low += inc.count,
+        }
+    }
+    let _ = writeln!(
+        html,
+        r#"    <p class="sev-line"><strong>Severity totals:</strong> <span class="st-crit">{crit} Critical</span> &middot; <span class="st-high">{high} High</span> &middot; <span class="st-med">{med} Medium</span> &middot; <span class="st-low">{low} Low</span></p>"#
+    );
+
     html.push_str(&render_owasp_bar_svg(r));
 
     html.push_str(
-        r#"    <table>
+        r#"    <table class="data">
       <thead>
         <tr>
-          <th>Severity</th>
-          <th>OWASP</th>
-          <th>Rule &amp; Redacted Target</th>
+          <th style="width:76px;">Severity</th>
+          <th style="width:148px;">OWASP</th>
+          <th style="width:190px;">Rule &amp; Target</th>
           <th>Prevented Blast Radius</th>
-          <th class="num">Hits</th>
+          <th class="num" style="width:42px;">Hits</th>
         </tr>
       </thead>
       <tbody>
 "#,
     );
     for inc in &r.incidents {
-        let sev_cls = severity_badge_class(inc.severity);
+        let sev_cls = severity_text_class(inc.severity);
         let _ = write!(
             html,
             r#"        <tr>
-          <td><span class="badge {sev_cls}">{sev}</span></td>
-          <td class="mono"><strong>{owasp}</strong><div style="font-size:10.5px;color:var(--ink-muted);">{owasp_title}</div></td>
-          <td><strong class="mono">{rule}</strong><span class="cmd mono">{cmd}</span></td>
+          <td class="mono {sev_cls}">{sev}</td>
+          <td><strong class="mono">{owasp}</strong><span class="sub">{owasp_title}</span></td>
+          <td><strong class="mono">{rule}</strong><span class="sub mono">{cmd}</span></td>
           <td>{impact}</td>
           <td class="num mono">{count}</td>
         </tr>
@@ -317,58 +293,6 @@ fn render_impact_section(html: &mut String, r: &ExportReport) {
     html.push_str("      </tbody>\n    </table>\n  </section>\n");
 }
 
-fn render_severity_svg(r: &ExportReport) -> String {
-    let mut crit = 0usize;
-    let mut high = 0usize;
-    let mut med = 0usize;
-    let mut low = 0usize;
-    for inc in &r.incidents {
-        match inc.severity {
-            ImpactSeverity::Critical => crit += inc.count,
-            ImpactSeverity::High => high += inc.count,
-            ImpactSeverity::Medium => med += inc.count,
-            ImpactSeverity::Low => low += inc.count,
-        }
-    }
-    let total = (crit + high + med + low).max(1) as f64;
-    let width = 820.0;
-    let segs = [
-        ("Critical", crit, "#991b1b"),
-        ("High", high, "#b45309"),
-        ("Medium", med, "#0369a1"),
-        ("Low", low, "#64748b"),
-    ];
-    let mut svg = String::from(
-        r#"    <div class="chart-wrap">
-      <div class="chart-title">Intercepted Incident Distribution by Severity</div>
-      <svg viewBox="0 0 820 46" width="100%" preserveAspectRatio="xMinYMid meet" role="img" aria-label="Severity distribution bar">
-"#,
-    );
-    let mut x = 0.0;
-    for (_, count, color) in segs {
-        if count == 0 {
-            continue;
-        }
-        let w = (count as f64 / total) * width;
-        let _ = writeln!(
-            svg,
-            r#"        <rect x="{x:.1}" y="4" width="{w:.1}" height="14" fill="{color}" />"#
-        );
-        x += w;
-    }
-    let mut lx = 0.0;
-    for (name, count, color) in segs {
-        let _ = writeln!(
-            svg,
-            r##"        <rect x="{lx:.1}" y="28" width="9" height="9" fill="{color}" /><text x="{tx:.1}" y="36" font-size="11.5" fill="#334155" font-family="sans-serif">{name}: {count}</text>"##,
-            tx = lx + 14.0
-        );
-        lx += 165.0;
-    }
-    svg.push_str("      </svg>\n    </div>\n");
-    svg
-}
-
 fn render_owasp_bar_svg(r: &ExportReport) -> String {
     if r.owasp_summary.is_empty() {
         return String::new();
@@ -380,26 +304,25 @@ fn render_owasp_bar_svg(r: &ExportReport) -> String {
         .max()
         .unwrap_or(1)
         .max(1) as f64;
-    let row_h = 26;
-    let height = r.owasp_summary.len() * row_h + 10;
+    let row_h = 22;
+    let height = r.owasp_summary.len() * row_h + 6;
     let mut svg = format!(
-        r#"    <div class="chart-wrap">
-      <div class="chart-title">OWASP Agentic Top 10 (ASI01-ASI10) Coverage Breakdown</div>
-      <svg viewBox="0 0 820 {height}" width="100%" preserveAspectRatio="xMinYMid meet" role="img" aria-label="OWASP Agentic category counts">
+        r#"    <div class="svg-block">
+      <svg viewBox="0 0 788 {height}" width="100%" preserveAspectRatio="xMinYMid meet" role="img" aria-label="OWASP Agentic category distribution">
 "#
     );
     for (i, bucket) in r.owasp_summary.iter().enumerate() {
-        let y = (i * row_h + 5) as f64;
-        let bar_w = ((bucket.count as f64 / max_count) * 470.0).max(6.0);
-        let label = format!("{} {}", bucket.id, bucket.title);
+        let y = (i * row_h + 3) as f64;
+        let bar_w = ((bucket.count as f64 / max_count) * 440.0).max(4.0);
+        let label = format!("{}  {}", bucket.id, bucket.title);
         let _ = writeln!(
             svg,
-            r##"        <text x="0" y="{ty:.1}" font-size="11.5" fill="#111827" font-family="sans-serif">{label}</text>
-        <rect x="295" y="{ry:.1}" width="{bar_w:.1}" height="15" rx="2" fill="#0f5132" />
-        <text x="{vx:.1}" y="{ty:.1}" font-size="11.5" font-weight="700" fill="#111827" font-family="monospace">{count}</text>"##,
-            ty = y + 11.5,
-            ry = y,
-            vx = 304.0 + bar_w,
+            r##"        <text x="0" y="{ty:.1}" font-size="11" fill="#1f2937" font-family="sans-serif">{label}</text>
+        <rect x="290" y="{ry:.1}" width="{bar_w:.1}" height="10" fill="#111827" />
+        <text x="{vx:.1}" y="{ty:.1}" font-size="11" font-weight="700" fill="#111827" font-family="monospace">{count}</text>"##,
+            ty = y + 9.5,
+            ry = y + 1.0,
+            vx = 298.0 + bar_w,
             label = html_escape(&label),
             count = bucket.count,
         );
@@ -416,14 +339,14 @@ fn render_agents_section(html: &mut String, r: &ExportReport) {
     );
     if r.by_agent.is_empty() {
         html.push_str(
-            r#"    <p class="summary-copy">No agent guard or proxy traffic recorded in this window.</p>
+            r#"    <p class="prose">No agent guard or proxy traffic recorded in this window.</p>
   </section>
 "#,
         );
         return;
     }
     html.push_str(
-        r#"    <table>
+        r#"    <table class="data">
       <thead>
         <tr>
           <th>Agent</th>
@@ -465,18 +388,18 @@ fn render_agents_section(html: &mut String, r: &ExportReport) {
 
 fn render_bom_and_checks_section(html: &mut String, r: &ExportReport) {
     html.push_str(
-        r#"  <section aria-label="Guardrail Health and Agent Bill of Materials">
-    <h2>4. Guardrail Control Health &amp; Agent Bill of Materials (AIBOM)</h2>
+        r#"  <section aria-label="Control Health and Agent Bill of Materials">
+    <h2>4. Control Health &amp; Agent Bill of Materials (AIBOM)</h2>
 "#,
     );
     if let Some(bom) = &r.bom {
         let _ = write!(
             html,
-            r#"    <p class="summary-copy" style="margin-bottom:10px;">
-      Policy: <span class="mono">{pol}</span> &middot; Mode: <strong class="mono">{mode}</strong>
-      &middot; OS Lock: <strong>{locked}</strong> &middot; AST: <strong>{ast}</strong>
-      &middot; Workspace Jail: <strong>{jail}</strong> &middot; Rules: <strong class="mono">{rules}</strong>
-      &middot; MCP Configs: <strong class="mono">{mcp}</strong>
+            r#"    <p class="prose">
+      Policy <span class="mono">{pol}</span> &middot; Mode <strong class="mono">{mode}</strong>
+      &middot; OS Lock <strong>{locked}</strong> &middot; AST <strong>{ast}</strong>
+      &middot; Workspace Jail <strong>{jail}</strong> &middot; Rules <strong class="mono">{rules}</strong>
+      &middot; MCP Configs <strong class="mono">{mcp}</strong>
     </p>
 "#,
             pol = safe(&bom.policy_path.display().to_string()),
@@ -490,21 +413,21 @@ fn render_bom_and_checks_section(html: &mut String, r: &ExportReport) {
     }
     if !r.doctor_checks.is_empty() {
         html.push_str(
-            r#"    <table>
-      <thead><tr><th>Status</th><th>Control</th><th>Detail</th></tr></thead>
+            r#"    <table class="data">
+      <thead><tr><th style="width:64px;">Status</th><th style="width:128px;">Control</th><th>Detail</th></tr></thead>
       <tbody>
 "#,
         );
         for c in &r.doctor_checks {
             let (cls, txt) = match c.level {
-                CheckLevel::Pass => ("badge-ok", "PASS"),
-                CheckLevel::Warn => ("badge-high", "WARN"),
-                CheckLevel::Fail => ("badge-crit", "FAIL"),
+                CheckLevel::Pass => ("st-pass", "PASS"),
+                CheckLevel::Warn => ("st-high", "WARN"),
+                CheckLevel::Fail => ("st-crit", "FAIL"),
             };
             let _ = write!(
                 html,
                 r#"        <tr>
-          <td><span class="badge {cls}">{txt}</span></td>
+          <td class="mono {cls}">{txt}</td>
           <td class="mono">{check}</td>
           <td>{detail}</td>
         </tr>
@@ -523,12 +446,12 @@ fn render_bom_and_checks_section(html: &mut String, r: &ExportReport) {
 fn render_remediation_section(html: &mut String, r: &ExportReport) {
     html.push_str(
         r#"  <section aria-label="Remediation Checklist">
-    <h2>5. Remediation Checklist</h2>
+    <h2>5. Remediation</h2>
 "#,
     );
     if r.posture.recommendations.is_empty() {
         html.push_str(
-            r#"    <p class="summary-copy">No open control gaps detected. Continue reviewing audit logs and running <span class="mono">agent-gate doctor --bom</span> after adding new agents or MCP servers.</p>
+            r#"    <p class="prose">No open control gaps detected. Re-run <span class="mono">agent-gate doctor --bom</span> after adding new agents or MCP servers.</p>
   </section>
 "#,
         );
@@ -541,12 +464,12 @@ fn render_remediation_section(html: &mut String, r: &ExportReport) {
     html.push_str("    </ol>\n  </section>\n");
 }
 
-fn severity_badge_class(sev: ImpactSeverity) -> &'static str {
+fn severity_text_class(sev: ImpactSeverity) -> &'static str {
     match sev {
-        ImpactSeverity::Critical => "badge-crit",
-        ImpactSeverity::High => "badge-high",
-        ImpactSeverity::Medium => "badge-med",
-        ImpactSeverity::Low => "badge-low",
+        ImpactSeverity::Critical => "st-crit",
+        ImpactSeverity::High => "st-high",
+        ImpactSeverity::Medium => "st-med",
+        ImpactSeverity::Low => "st-low",
     }
 }
 

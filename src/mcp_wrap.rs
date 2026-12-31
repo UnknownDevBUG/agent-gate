@@ -268,6 +268,24 @@ pub fn unwrap_json(root: &mut Value) -> usize {
     changed
 }
 
+/// Wrap all unwrapped stdio MCP servers in a single JSON config file (creates `.agent-gate.bak`).
+/// Returns the number of newly wrapped servers (`0` when already wrapped).
+pub fn wrap_file(path: &Path, bin: &str, policy_str: &str) -> Result<usize> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let mut root: Value = serde_json::from_str(&text)
+        .with_context(|| format!("invalid JSON in {}", path.display()))?;
+    let changed = wrap_json(&mut root, bin, policy_str);
+    if changed == 0 {
+        return Ok(0);
+    }
+    let backup = path.with_extension("json.agent-gate.bak");
+    let _ = fs::copy(path, backup);
+    let formatted = format!("{}\n", serde_json::to_string_pretty(&root)?);
+    fs::write(path, formatted).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(changed)
+}
+
 /// Auto-wrap or unwrap stdio MCP servers across discovered configs (or a specific `--file`).
 pub fn run(policy_path: &Path, file: Option<&Path>, undo: bool, dry_run: bool) -> Result<()> {
     let resolved_policy = audit::resolve_path(policy_path);

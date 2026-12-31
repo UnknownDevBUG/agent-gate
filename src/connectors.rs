@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 
 use crate::config::{Config, CustomConnector, HookStyle};
-use crate::{audit, mcp_wrap, packs};
+use crate::{audit, lock, mcp_wrap, packs};
 
 /// Single source of truth for agent hook config files protected against tampering
 /// by `self_protect` (`policy.rs`) and OS kernel sandbox (`sandbox.rs`).
@@ -52,6 +52,20 @@ pub struct ConnectorAudit {
     pub post_hooked: bool,
     pub binary_ok: bool,
     pub config_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepairOutcome {
+    Fixed(String),
+    SkippedLocked,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectorRepair {
+    pub name: String,
+    pub config_path: PathBuf,
+    pub outcome: RepairOutcome,
 }
 
 fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
@@ -195,6 +209,164 @@ pub fn audit_connectors(config: Option<&Config>) -> Vec<ConnectorAudit> {
             }
         })
         .collect()
+}
+
+/// Idempotently repair/upgrade hooks for every detected connector (`agent-gate doctor --fix`).
+/// Refuses to mutate OS-locked config files and returns only connectors that needed action.
+pub fn repair_connectors(policy_path: &Path, config: Option<&Config>) -> Vec<ConnectorRepair> {
+    let Some(home) = audit::home_dir() else {
+        return Vec::new();
+    };
+    let resolved_policy = audit::resolve_path(policy_path);
+    let custom = config.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
+    let cmd = hook_command(&resolved_policy);
+    let mut repairs = Vec::new();
+
+    for spec in all_specs(&home, custom) {
+        if !spec.detect_dir.exists() {
+            continue;
+        }
+        let mut root = match read_json_object(&spec.config_path) {
+            Ok(v) => v,
+            Err(err) => {
+                repairs.push(ConnectorRepair {
+                    name: spec.display_name,
+                    config_path: spec.config_path,
+                    outcome: RepairOutcome::Failed(format!("cannot parse config: {err:#}")),
+                });
+                continue;
+            }
+        };
+        let changes = upgrade_hook(&spec, &mut root, &cmd);
+        if changes.is_empty() {
+            continue;
+        }
+        if lock::is_locked(&spec.config_path) {
+            repairs.push(ConnectorRepair {
+                name: spec.display_name,
+                config_path: spec.config_path,
+                outcome: RepairOutcome::SkippedLocked,
+            });
+            continue;
+        }
+        match backup_and_write_json(&spec.config_path, &root) {
+            Ok(()) => repairs.push(ConnectorRepair {
+                name: spec.display_name,
+                config_path: spec.config_path,
+                outcome: RepairOutcome::Fixed(changes.join(", ")),
+            }),
+            Err(err) => repairs.push(ConnectorRepair {
+                name: spec.display_name,
+                config_path: spec.config_path,
+                outcome: RepairOutcome::Failed(format!("{err:#}")),
+            }),
+        }
+    }
+    repairs
+}
+
+/// Upgrade an existing or missing connector hook config in place; returns human-readable changes.
+fn upgrade_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> Vec<String> {
+    let mut changes = Vec::new();
+    let had_pre = has_hook(spec, root);
+    let had_post = has_post_hook(spec, root);
+    let bin_was_ok = !had_pre || hook_binary_exists(spec, root);
+
+    if install_hook(spec, root, command) {
+        if !had_pre {
+            changes.push(format!("installed {} hook", spec.event));
+        }
+        if spec.post_event.is_some() && !had_post {
+            changes.push(format!(
+                "installed {} hook",
+                spec.post_event.as_deref().unwrap_or("post")
+            ));
+        }
+    }
+
+    if let Some(expected_matcher) = spec.matcher.as_deref() {
+        if sync_nested_matcher(root, &spec.event, expected_matcher) {
+            changes.push(format!(
+                "upgraded {} matcher to '{expected_matcher}'",
+                spec.event
+            ));
+        }
+    }
+    if let (Some(post_ev), Some(expected_post)) =
+        (spec.post_event.as_deref(), spec.post_matcher.as_deref())
+    {
+        if sync_nested_matcher(root, post_ev, expected_post) {
+            changes.push(format!("upgraded {post_ev} matcher to '{expected_post}'"));
+        }
+    }
+
+    if !bin_was_ok && sync_hook_command(root, &spec.event, command) {
+        changes.push("repaired broken agent-gate binary path".to_string());
+    }
+    changes
+}
+
+fn sync_nested_matcher(root: &mut Value, event: &str, expected: &str) -> bool {
+    let Some(arr) = root
+        .get_mut("hooks")
+        .and_then(|h| h.get_mut(event))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for item in arr.iter_mut() {
+        if !is_agent_gate_entry(item) {
+            continue;
+        }
+        if let Some(obj) = item.as_object_mut() {
+            if obj.get("matcher").and_then(Value::as_str) != Some(expected) {
+                obj.insert("matcher".to_string(), json!(expected));
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn sync_hook_command(root: &mut Value, event: &str, command: &str) -> bool {
+    let Some(arr) = root
+        .get_mut("hooks")
+        .and_then(|h| h.get_mut(event))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for item in arr.iter_mut() {
+        if !is_agent_gate_entry(item) {
+            continue;
+        }
+        if let Some(obj) = item.as_object_mut() {
+            if obj.get("command").and_then(Value::as_str).is_some() {
+                if obj.get("command").and_then(Value::as_str) != Some(command) {
+                    obj.insert("command".to_string(), json!(command));
+                    changed = true;
+                }
+                continue;
+            }
+            if let Some(inner) = obj.get_mut("hooks").and_then(Value::as_array_mut) {
+                for h in inner.iter_mut() {
+                    if let Some(hobj) = h.as_object_mut() {
+                        if hobj
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| c.contains("agent-gate") && c != command)
+                        {
+                            hobj.insert("command".to_string(), json!(command));
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    changed
 }
 
 fn has_post_hook(spec: &ConnectorSpec, root: &Value) -> bool {

@@ -81,6 +81,7 @@ cargo install --path . --locked --features ast   # adds tree-sitter-bash AST exp
 2. Verify all 8 security checks and inspect your Agent Bill of Materials:
    ```sh
    agent-gate doctor --bom
+   agent-gate doctor --fix   # idempotently upgrades hooks & wraps new MCP servers (respects OS locks)
    ```
 3. Review events in `agent-gate logs` or `agent-gate tui` during normal work, then switch to active blocking and lock your policy at the OS level:
    ```sh

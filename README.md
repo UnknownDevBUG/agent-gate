@@ -138,6 +138,7 @@ Release binaries ship with `ast` enabled, SHA-256 checksums (`SHA256SUMS.txt`), 
 ```sh
 agent-gate init --pack strict --mode observe   # writes ./agent-gate.yaml
 agent-gate doctor --bom                        # audits hooks, MCP, lock, skills, audit chain + AIBOM
+agent-gate doctor --fix                        # upgrades outdated hooks & wraps new stdio MCP servers (lock-safe)
 agent-gate scan-repo .                         # checks a repo for pre-trust hooks, rogue MCP & traps
 agent-gate eval "rm --recursive --force \$HOME" # dry-run a command (exit 2)
 agent-gate audit-verify                        # verifies SHA-256 tamper-evident audit hash chain
@@ -269,7 +270,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) with secret DLP (`403`/`415`), token limits (`429`), and redacted token telemetry |
 | `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |
 | `mode <observe\|enforce>` | switch active policy mode in place |
-| `doctor [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain (+ AIBOM) |
+| `doctor [--fix] [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain; `--fix` repairs hooks/MCP idempotently (respecting OS locks) |
 | `report [--format text\|json\|csv] [--window 24h]` | export guard decisions and token usage summaries (redacted metadata only) |
 | `audit-verify [--file F]` | verify SHA-256 hash-chain integrity of `audit.jsonl` (detects edited, deleted, or reordered entries) |
 | `status` | show policy, detected connectors, universally discovered MCP configs, channels, and audit summary |

@@ -1073,3 +1073,183 @@ fn run_proxy_injects_env_enforces_dlp_forwards_and_tears_down() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn doctor_fix_upgrades_hooks_wraps_mcp_is_idempotent_and_respects_os_lock() {
+    let dir = temp_dir("doctor-fix");
+    let home = dir.join("home");
+    let claude_dir = home.join(".claude");
+    let cursor_dir = home.join(".cursor");
+    fs::create_dir_all(&claude_dir).unwrap();
+    fs::create_dir_all(&cursor_dir).unwrap();
+
+    // Pre-v1.4 policy (missing $HOME in rm rule and missing block-read-env -> advisory warn).
+    let pol = dir.join("policy.yaml");
+    let audit_file = dir.join("audit.jsonl");
+    fs::write(
+        &pol,
+        format!(
+            "version: 1\nmode: enforce\nself_protect: true\naudit:\n  path: {}\nrules:\n  - name: block-destructive-rm\n    pattern: '(?i)\\brm\\s+-[a-z]*r[a-z]*f[a-z]*\\s+(/|\\*|~)'\n    action: block\n    reason: destructive rm\n",
+            audit_file.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    // Outdated Claude settings: old matcher (missing WebFetch), broken binary path, no PostToolUse.
+    let claude_cfg = claude_dir.join("settings.json");
+    fs::write(
+        &claude_cfg,
+        r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Write|Edit",
+        "hooks": [{ "type": "command", "command": "/nonexistent/path/agent-gate hook" }]
+      }
+    ]
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    // Unwrapped stdio MCP server in ~/.claude.json.
+    let mcp_cfg = home.join(".claude.json");
+    fs::write(
+        &mcp_cfg,
+        r#"{"mcpServers":{"fs":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"]}}}"#,
+    )
+    .unwrap();
+
+    // Locked Cursor hooks file (missing agent-gate hook, but read-only so doctor --fix must skip it).
+    let cursor_cfg = cursor_dir.join("hooks.json");
+    fs::write(&cursor_cfg, "{\"version\":1,\"hooks\":{}}\n").unwrap();
+    let mut ro = fs::metadata(&cursor_cfg).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&cursor_cfg, ro).unwrap();
+
+    // First run: repairs Claude hook + wraps MCP + skips locked Cursor + warns on stale policy pack.
+    let out1 = Command::new(bin())
+        .current_dir(&dir)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "doctor",
+            "--fix",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out1.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&out1.stderr),
+        String::from_utf8_lossy(&out1.stdout)
+    );
+    let rep1: serde_json::Value = serde_json::from_slice(&out1.stdout).unwrap();
+    let fixes1 = rep1["fixes"].as_array().unwrap();
+    assert!(
+        fixes1.iter().any(
+            |f| f["target"].as_str().unwrap_or("").contains("Claude Code")
+                && f["status"] == "fixed"
+        ),
+        "expected Claude Code fix in {fixes1:?}"
+    );
+    assert!(
+        fixes1.iter().any(
+            |f| f["target"].as_str().unwrap_or("").contains(".claude.json")
+                && f["status"] == "fixed"
+        ),
+        "expected MCP wrap fix in {fixes1:?}"
+    );
+    assert!(
+        fixes1
+            .iter()
+            .any(|f| f["target"].as_str().unwrap_or("").contains("Cursor")
+                && f["status"] == "skipped"),
+        "expected OS-locked Cursor skip in {fixes1:?}"
+    );
+    assert!(
+        rep1["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["check"] == "policy-pack" && c["level"] == "WARN"),
+        "expected policy-pack staleness warning in {rep1:?}"
+    );
+
+    let upgraded_claude = fs::read_to_string(&claude_cfg).unwrap();
+    assert!(
+        upgraded_claude.contains("WebFetch"),
+        "claude: {upgraded_claude}"
+    );
+    assert!(
+        upgraded_claude.contains("PostToolUse"),
+        "claude: {upgraded_claude}"
+    );
+    assert!(
+        !upgraded_claude.contains("/nonexistent/path/agent-gate"),
+        "claude: {upgraded_claude}"
+    );
+    let wrapped_mcp = fs::read_to_string(&mcp_cfg).unwrap();
+    assert!(wrapped_mcp.contains("mcp-proxy"), "mcp: {wrapped_mcp}");
+    assert!(
+        fs::read_to_string(&cursor_cfg)
+            .unwrap()
+            .contains("\"hooks\":{}"),
+        "locked cursor config must remain untouched"
+    );
+
+    // Unlock Cursor, run again -> installs Cursor; then run a third time -> 0 fixes (idempotent).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cursor_cfg, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let mut rw = fs::metadata(&cursor_cfg).unwrap().permissions();
+        rw.set_readonly(false);
+        fs::set_permissions(&cursor_cfg, rw).unwrap();
+    }
+
+    let out2 = Command::new(bin())
+        .current_dir(&dir)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "doctor",
+            "--fix",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
+
+    let out3 = Command::new(bin())
+        .current_dir(&dir)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "doctor",
+            "--fix",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out3.status.success());
+    let rep3: serde_json::Value = serde_json::from_slice(&out3.stdout).unwrap();
+    assert!(
+        rep3["fixes"].as_array().unwrap().is_empty(),
+        "expected idempotent 0 fixes on re-run, got: {:?}",
+        rep3["fixes"]
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

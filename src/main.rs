@@ -101,6 +101,9 @@ enum Command {
     Status,
     /// Run a machine-wide guardrail health audit (and optional Agent Bill of Materials with --bom)
     Doctor {
+        /// Automatically repair outdated/missing hooks and wrap unwrapped stdio MCP servers (respects OS locks)
+        #[arg(long)]
+        fix: bool,
         /// Include an Agent Bill of Materials (AIBOM) inventory of agents, hooks, and MCP configs
         #[arg(long)]
         bom: bool,
@@ -356,7 +359,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             connectors::run_status(&policy_path)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Doctor { bom, json } => doctor::run(&policy_path, bom, json),
+        Command::Doctor { fix, bom, json } => doctor::run(&policy_path, fix, bom, json),
         Command::Report { format, window } => {
             report::run(&policy_path, &format, &window)?;
             Ok(ExitCode::SUCCESS)

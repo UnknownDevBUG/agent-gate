@@ -81,12 +81,31 @@ def main() -> int:
         if f"agent-gate-v{ver}-" not in usage_text:
             errors.append(f"USAGE.md release binary example does not reference v{ver}")
 
+    readme = ROOT / "README.md"
+    if readme.exists():
+        readme_text = readme.read_text(encoding="utf-8")
+        if f"v{ver}" not in readme_text:
+            errors.append(f"README.md does not reference current release v{ver}")
+
+    roadmap = ROOT / "ROADMAP.md"
+    if roadmap.exists():
+        roadmap_text = roadmap.read_text(encoding="utf-8")
+        if f"`v{ver}` (current)" not in roadmap_text:
+            errors.append(f"ROADMAP.md does not list `v{ver}` (current) under shipped foundation")
+
+    for asset in ("assets/demo.gif", "assets/tui-monitor.png", "assets/tui-tokens.png"):
+        asset_path = ROOT / asset
+        if not asset_path.exists() or asset_path.stat().st_size == 0:
+            errors.append(f"Required README visual asset missing or empty: {asset}")
+
     if errors:
         for e in errors:
             print(f"VERSION DRIFT: {e}", file=sys.stderr)
         return 1
 
-    print(f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md).")
+    print(
+        f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md, README.md, ROADMAP.md + assets)."
+    )
     return 0
 
 

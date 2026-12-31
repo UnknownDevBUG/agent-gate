@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Cross-Turn Session Taint Engine (`src/taint.rs`, `src/security.rs`, `src/mcp.rs`, #25, OWASP `ASI01`/`ASI02`):**
+  - Tracks file-locked, TTL-bounded taint tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` across Hook, PostToolUse, and MCP calls (`taint:` YAML config with `enabled`, `ttl_secs`, `escalation`). Escalates subsequent outbound/exec sinks (`curl`, `git push`, `WebFetch`, inline network scripts) from `allow` to `ask` (`session-taint`), or `block` (`session-taint-trifecta`) when both `UNTRUSTED_INPUT` and `SENSITIVE_READ` combine, with zero false positives on isolated or benign local commands.
+- **Supply-Chain Lockfile (`agent-gate lockfile update|verify`, `src/lockfile/`, `src/mcp.rs`, #26, OWASP `ASI04`):**
+  - Pins deterministic SHA-256 hashes of MCP server commands/binaries (JSON, Zed JSONC, Codex TOML), canonical `tools/list` schemas (`--probe`), and skill/instruction files in `agent-gate.lock`. `mcp-proxy` verifies runtime `tools/list` against `agent-gate.lock` and fails closed (`-32000`, `mcp-lockfile-drift`) in `enforce` mode on unapproved schema drift or unpinned tools.
+- **Auto-Synced README & 8-Axis Radar Pipeline (`scripts/sync-readme.py`, `scripts/metrics.json`, `scripts/bench.py`):**
+  - Generates `README.md` CLI/benchmark tables and `assets/radar-{dark,light}.svg` deterministically from `src/main.rs`, `src/impact.rs`, `src/**/*.rs`, and live benchmarks; enforced via `sync-readme.py --check` in `verify.sh --strict` and `release.sh`.
 - **Domain-Filtered Sandbox Egress Bridge (`agent-gate sandbox --allow-host <DOMAIN>`, `src/egress.rs`, `src/sandbox/`, #23):**
   - Spawns an ephemeral loopback HTTP `CONNECT` and plain-HTTP egress proxy (`127.0.0.1:0`, torn down on `Drop`), restricts macOS Seatbelt to `(deny network-outbound)` + `(allow network-outbound (remote ip "localhost:<port>"))` (blocking direct raw TCP and direct DNS at kernel level), enforces domain allowlists (`--allow-host` + `sandbox.allow_hosts`), blocks SSRF and DNS rebinding to loopback/RFC1918/link-local metadata IPs unless explicitly allowlisted, and audits every egress allow/block event. Fails closed on Linux `bwrap` where `--unshare-net` isolates loopback.
 - **In-Memory Secret Broker & Credential Injection (`agent-gate run --broker`, `src/broker.rs`, `src/proxy/`, `src/shell.rs`, #24, OWASP `ASI03`):**

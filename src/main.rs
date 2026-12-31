@@ -11,7 +11,9 @@ mod doctor;
 mod egress;
 mod impact;
 mod lock;
+mod lockfile;
 mod mcp;
+mod mcp_extract;
 mod mcp_wrap;
 mod packs;
 mod policy;
@@ -23,6 +25,7 @@ mod sandbox;
 mod scan;
 mod security;
 mod shell;
+mod taint;
 mod traffic;
 mod tui;
 mod tui_views;
@@ -265,6 +268,20 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Manage supply-chain lockfile (`agent-gate.lock`) pinning MCP schemas and skills (`update` or `verify`)
+    Lockfile {
+        /// Action: update or verify
+        action: String,
+        /// Path to the lockfile (default: ./agent-gate.lock)
+        #[arg(long, default_value = lockfile::DEFAULT_LOCKFILE, value_name = "FILE")]
+        file: PathBuf,
+        /// Also include global home-directory MCP configs and installed skills
+        #[arg(long)]
+        global: bool,
+        /// Probe stdio MCP servers with tools/list during `update` to pin runtime tool schemas
+        #[arg(long)]
+        probe: bool,
+    },
     /// Lock agent-gate.yaml (and optionally hook configs with --all) at the OS level
     Lock {
         /// Also lock detected agent hook configuration files
@@ -481,6 +498,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             )
         }
         Command::Shell { args } => shell::run_shell(&policy_path, &args),
+        Command::Lockfile {
+            action,
+            file,
+            global,
+            probe,
+        } => lockfile::run(&lockfile::LockfileOptions {
+            action,
+            file,
+            global,
+            probe,
+        }),
         Command::Lock { all } => {
             let cfg = load_config(&policy_path).ok();
             lock::run_lock(&policy_path, cfg.as_ref(), all)?;
@@ -827,6 +855,17 @@ fn handle_post_tool_hook(
     started: std::time::Instant,
 ) -> ExitCode {
     let outputs = protocol::extract_output_texts(payload);
+    let session_id = payload
+        .get("session_id")
+        .or_else(|| payload.get("sessionId"))
+        .and_then(Value::as_str);
+    taint::record_post_tool_taint(
+        config,
+        &config.audit.path,
+        session_id,
+        tool_name,
+        "post-hook",
+    );
     let source_path = Path::new("post-tool-output");
     let mut hit: Option<(String, String)> = None;
     for text in &outputs {

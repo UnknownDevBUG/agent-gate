@@ -243,7 +243,7 @@ def compute_code_metrics(commands: list[dict]) -> dict:
         src_root / "broker.rs",
         src_root / "report_html.rs",
         src_root / "taint.rs",
-        src_root / "lockfile.rs",
+        src_root / "lockfile/mod.rs",
     ]
     runtime_layers = sum(1 for p in layer_checks if p.exists())
 

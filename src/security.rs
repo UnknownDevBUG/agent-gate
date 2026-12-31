@@ -166,8 +166,11 @@ pub fn evaluate(
         }
     }
 
-    // 4. Compiled policy rules (first-match per candidate, most restrictive across candidates).
-    compiled.evaluate_any(&candidates, tool_name)
+    // 5. Compiled policy rules (first-match per candidate, most restrictive across candidates).
+    let base_eval = compiled.evaluate_any(&candidates, tool_name);
+
+    // 6. Cross-turn session taint tracking (OWASP ASI01 / ASI02).
+    crate::taint::evaluate_and_record(config, &audit_path, req, &candidates, base_eval)
 }
 
 #[cfg(test)]

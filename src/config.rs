@@ -28,6 +28,7 @@ const KNOWN_TOP_KEYS: &[&str] = &[
     "traffic",
     "sandbox",
     "broker",
+    "taint",
     "rules",
 ];
 
@@ -214,6 +215,46 @@ pub struct BrokerBinding {
     pub allowed_hosts: Vec<String>,
 }
 
+/// Cross-turn session taint tracking configuration (OWASP ASI01 / ASI02).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TaintConfig {
+    /// Enable cross-turn session taint tracking per `session_id` (default: true).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Taint window TTL in seconds (default: 900 = 15 minutes).
+    #[serde(default = "default_taint_ttl")]
+    pub ttl_secs: u64,
+    /// Escalation action when a single-taint session invokes an outbound/exec sink (default: ask).
+    /// Sessions holding BOTH `UNTRUSTED_INPUT` and `SENSITIVE_READ` (Lethal Trifecta) always escalate to `block`.
+    #[serde(default = "default_taint_escalation")]
+    pub escalation: Action,
+}
+
+fn default_taint_ttl() -> u64 {
+    900
+}
+
+fn default_taint_escalation() -> Action {
+    Action::Ask
+}
+
+impl Default for TaintConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ttl_secs: default_taint_ttl(),
+            escalation: default_taint_escalation(),
+        }
+    }
+}
+
+impl TaintConfig {
+    fn is_default(&self) -> bool {
+        self.enabled && self.ttl_secs == default_taint_ttl() && self.escalation == Action::Ask
+    }
+}
+
 /// Loop circuit breaker: stops runaway agents repeating identical commands.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -277,6 +318,8 @@ pub struct Config {
     pub sandbox: SandboxConfig,
     #[serde(default, skip_serializing_if = "BrokerConfig::is_default")]
     pub broker: BrokerConfig,
+    #[serde(default, skip_serializing_if = "TaintConfig::is_default")]
+    pub taint: TaintConfig,
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
@@ -411,6 +454,7 @@ impl Default for Config {
             traffic: TrafficConfig::default(),
             sandbox: SandboxConfig::default(),
             broker: BrokerConfig::default(),
+            taint: TaintConfig::default(),
             rules: Vec::new(),
         }
     }
@@ -582,6 +626,11 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
                 enabled: parent.broker.enabled || child.broker.enabled,
                 bindings,
             }
+        },
+        taint: if has("taint") {
+            child.taint
+        } else {
+            parent.taint
         },
         rules,
     }

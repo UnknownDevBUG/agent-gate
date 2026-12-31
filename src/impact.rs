@@ -144,17 +144,26 @@ pub fn classify_rule(rule: &str, reason: Option<&str>) -> RuleImpact {
             "Prevented persistent cross-session prompt injection or invisible Unicode smuggling inside agent instruction/memory files.",
             "Audit recent tool outputs and repo files (`agent-gate scan-repo`) for the injection source.",
         ),
-        "post-tool-injection" | "mcp-tool-injection" | "mcp-output-injection" => RuleImpact::new(
+        "post-tool-injection"
+        | "mcp-tool-injection"
+        | "mcp-output-injection"
+        | "session-taint-trifecta" => RuleImpact::new(
             ImpactSeverity::Critical,
             "ASI01",
-            "Stopped indirect prompt injection or invisible Unicode smuggling from hijacking agent goals.",
+            "Stopped indirect prompt injection, invisible Unicode smuggling, or cross-turn Lethal Trifecta exfiltration from hijacking agent goals.",
             "Treat the external page, file, or MCP server output as untrusted and inspect with `agent-gate scan`.",
         ),
-        "mcp-rug-pull" => RuleImpact::new(
+        "session-taint" => RuleImpact::new(
+            ImpactSeverity::High,
+            "ASI02",
+            "Escalated an outbound network or execution sink invoked inside a tainted session after untrusted input or sensitive data access.",
+            "Verify the outbound target before approving, or isolate the session with `agent-gate sandbox --allow-host`.",
+        ),
+        "mcp-rug-pull" | "mcp-lockfile-drift" => RuleImpact::new(
             ImpactSeverity::Critical,
             "ASI04",
-            "Detected mid-session MCP tool schema mutation (rug pull) before malicious tool instructions executed.",
-            "Pin MCP server versions, inspect the server binary, and keep `mcp-proxy` wrapping active.",
+            "Detected mid-session MCP tool schema mutation (rug pull) or unapproved drift from `agent-gate.lock` before malicious tool instructions executed.",
+            "Inspect the MCP server diff, pin server versions, and re-run `agent-gate lockfile update` only after reviewing the change.",
         ),
         "block-destructive-rm" | "block-find-xargs-delete" => RuleImpact::new(
             ImpactSeverity::Critical,

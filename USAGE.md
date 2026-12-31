@@ -295,13 +295,13 @@ For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGEN
 
 ## 4. Command and policy reference
 
-### CLI commands (27 subcommands)
+### CLI commands (28 subcommands)
 
 | Group | Command | Purpose |
 | --- | --- | --- |
-| **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), validate YAML/regex/shadowing, and dry-run commands |
-| **Enforcement** | `hook`, `mcp-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox` | Gate hooks, wrap stdio MCP servers, wrap `$SHELL`, and isolate processes in the OS kernel |
-| **Hardening** | `lock`, `unlock` | OS-level read-only lock (`chflags uchg` / `chmod 0444`) on policy and hook configs |
+| **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `allow`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), prepend quick-allow rules, validate YAML/regex/shadowing, and dry-run commands |
+| **Enforcement** | `hook`, `mcp-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox` | Gate hooks (including cross-turn session taint), wrap stdio MCP servers (with `agent-gate.lock` drift enforcement), wrap `$SHELL`, and isolate processes in the OS kernel |
+| **Hardening** | `lock`, `unlock`, `lockfile` | OS-level read-only lock (`chflags uchg` / `chmod 0444`) on policy/hooks and SHA-256 supply-chain lockfile (`agent-gate.lock` `update`/`verify`/`--probe`) |
 | **Scanning** | `scan`, `scan-installed`, `scan-repo` | Detect prompt injection, invisible Unicode smuggling, live secrets, and repo pre-trust traps |
 | **Audit & Monitor** | `logs`, `audit-verify`, `doctor`, `report`, `proxy`, `tui`, `status` | Inspect logs, verify SHA-256 chain, run 8-point AIBOM audit, proxy/DLP traffic, and open Live Monitor |
 

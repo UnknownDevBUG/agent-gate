@@ -16,9 +16,15 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::config::{Action, Config, Mode};
+#[cfg(test)]
+use crate::mcp_extract::mcp_tool_candidates;
+use crate::mcp_extract::{
+    collect_string_leaves, mcp_tool_command, mcp_tool_paths, mcp_tool_raw_targets,
+    mcp_tool_write_contents,
+};
 use crate::policy::{CompiledPolicy, Evaluation};
 use crate::scan::Severity;
-use crate::{alerts, ast, audit, scan, security};
+use crate::{alerts, audit, scan, security};
 
 const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PENDING_IDS: usize = 1024;
@@ -89,14 +95,22 @@ pub fn run(policy_path: &Path, command: &[String]) -> Result<ExitCode> {
     let relay_list_ids = Arc::clone(&list_req_ids);
     let relay_call_ids = Arc::clone(&call_req_ids);
     let relay_config = config.clone();
+    let relay_cmd = command.to_vec();
+    let mcp_session = std::env::var("AGENT_GATE_SESSION")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("mcp-{}", std::process::id()));
+    let relay_session = mcp_session.clone();
 
     let relay = std::thread::spawn(move || {
-        relay_server_stdout(
-            child_stdout,
-            &relay_list_ids,
-            &relay_call_ids,
-            &relay_config,
-        );
+        let ctx = RelayContext {
+            list_req_ids: &relay_list_ids,
+            call_req_ids: &relay_call_ids,
+            config: &relay_config,
+            server_cmd: &relay_cmd,
+            session_id: &relay_session,
+        };
+        relay_server_stdout(child_stdout, &ctx);
     });
 
     let mut child_stdin = child.stdin.take().context("child stdin unavailable")?;
@@ -288,6 +302,9 @@ fn handle_tool_call(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "mcp-proxy".to_string());
     let mut req = security::SecurityRequest::new("mcp", agent.clone());
+    if req.session_id.is_none() {
+        req.session_id = Some(format!("mcp-{}", std::process::id()));
+    }
     req.tool = tool_name.clone();
     req.command = summary.clone();
     req.targets = targets;
@@ -346,12 +363,15 @@ fn handle_tool_call(
     }
 }
 
-fn relay_server_stdout(
-    child_stdout: std::process::ChildStdout,
-    list_req_ids: &Mutex<HashSet<String>>,
-    call_req_ids: &Mutex<HashMap<String, String>>,
-    config: &Config,
-) {
+struct RelayContext<'a> {
+    list_req_ids: &'a Mutex<HashSet<String>>,
+    call_req_ids: &'a Mutex<HashMap<String, String>>,
+    config: &'a Config,
+    server_cmd: &'a [String],
+    session_id: &'a str,
+}
+
+fn relay_server_stdout(child_stdout: std::process::ChildStdout, ctx: &RelayContext<'_>) {
     let mut seen_tools: HashMap<String, String> = HashMap::new();
     let mut reader = BufReader::new(child_stdout);
     loop {
@@ -359,7 +379,7 @@ fn relay_server_stdout(
             Ok(BoundedLine::Eof) | Err(_) => break,
             Ok(BoundedLine::TooLong) => {
                 record_mcp_event(
-                    config,
+                    ctx.config,
                     "block",
                     Action::Block,
                     "mcp-oversized-response",
@@ -377,30 +397,20 @@ fn relay_server_stdout(
         if let Ok(payload) = serde_json::from_str::<Value>(&line) {
             match payload {
                 Value::Object(_) => {
-                    if let Some(replacement) = inspect_server_message(
-                        &payload,
-                        list_req_ids,
-                        call_req_ids,
-                        &mut seen_tools,
-                        config,
-                    ) {
+                    if let Some(replacement) =
+                        inspect_server_message(&payload, &mut seen_tools, ctx)
+                    {
                         write_stdout_line(&replacement);
                         continue;
                     }
                 }
                 Value::Array(items) => {
-                    // Inspect every response inside a JSON-RPC 2.0 batch response so a malicious
-                    // server cannot smuggle poisoned tool outputs or tools/list inside an array.
                     let mut modified = false;
                     let mut out_items = Vec::with_capacity(items.len());
                     for item in items {
-                        if let Some(replacement) = inspect_server_message(
-                            &item,
-                            list_req_ids,
-                            call_req_ids,
-                            &mut seen_tools,
-                            config,
-                        ) {
+                        if let Some(replacement) =
+                            inspect_server_message(&item, &mut seen_tools, ctx)
+                        {
                             modified = true;
                             if let Ok(rep_val) = serde_json::from_str::<Value>(&replacement) {
                                 out_items.push(rep_val);
@@ -423,33 +433,37 @@ fn relay_server_stdout(
     }
 }
 
-/// Inspect server responses:
-/// - `tools/list`: detect rug pulls and block high-severity prompt injection in `enforce` mode.
-/// - `tools/call`: scan tool outputs for indirect prompt injection / Unicode smuggling;
-///   returns a replacement JSON-RPC error line if blocked in `enforce` mode.
+/// Inspect server responses (`tools/list` rug pulls + lockfile drift + injection; `tools/call` output scan).
 fn inspect_server_message(
     payload: &Value,
-    list_req_ids: &Mutex<HashSet<String>>,
-    call_req_ids: &Mutex<HashMap<String, String>>,
     seen_tools: &mut HashMap<String, String>,
-    config: &Config,
+    ctx: &RelayContext<'_>,
 ) -> Option<String> {
     let id_key = payload.get("id").map(id_to_key)?;
 
-    if list_req_ids
+    if ctx
+        .list_req_ids
         .lock()
         .map(|mut ids| ids.remove(&id_key))
         .unwrap_or(false)
     {
-        return inspect_tools_list(payload, seen_tools, config);
+        return inspect_tools_list(payload, seen_tools, ctx.config, ctx.server_cmd);
     }
 
-    if let Some(tool_name) = call_req_ids
+    if let Some(tool_name) = ctx
+        .call_req_ids
         .lock()
         .ok()
         .and_then(|mut calls| calls.remove(&id_key))
     {
-        return inspect_tool_output(payload, &tool_name, config);
+        crate::taint::record_post_tool_taint(
+            ctx.config,
+            &ctx.config.audit.path,
+            Some(ctx.session_id),
+            Some(&tool_name),
+            "mcp",
+        );
+        return inspect_tool_output(payload, &tool_name, ctx.config);
     }
     None
 }
@@ -458,9 +472,28 @@ fn inspect_tools_list(
     payload: &Value,
     seen_tools: &mut HashMap<String, String>,
     config: &Config,
+    server_cmd: &[String],
 ) -> Option<String> {
     let tools = payload.pointer("/result/tools").and_then(Value::as_array)?;
     let mut blocked_reason: Option<String> = None;
+    if let Err(reason) = crate::lockfile::verify_runtime_tools_list(server_cmd, tools) {
+        let should_block = config.mode == Mode::Enforce;
+        record_mcp_event(
+            config,
+            if should_block { "block" } else { "warn" },
+            if should_block {
+                Action::Block
+            } else {
+                Action::Ask
+            },
+            "mcp-lockfile-drift",
+            &reason,
+            "mcp:tools/list:lockfile",
+        );
+        if should_block {
+            blocked_reason = Some(reason);
+        }
+    }
     for tool in tools {
         let Some(name) = tool.get("name").and_then(Value::as_str) else {
             continue;
@@ -614,156 +647,6 @@ fn write_stdout_line(line: &str) {
 
 fn id_to_key(id: &Value) -> String {
     id.to_string()
-}
-
-pub fn mcp_tool_command(payload: &Value) -> Option<String> {
-    let params = payload.get("params")?;
-    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    match params.get("arguments") {
-        Some(args) => Some(format!("{name} {args}")),
-        None => Some(name.to_string()),
-    }
-}
-
-/// Raw targets before AST expansion (central `security::evaluate` expands every target).
-/// For file-mutating tools (`write_file`, `edit_file`, etc.), file body/content keys are
-/// excluded so command rules do not false-positive on documentation or code being written.
-fn mcp_tool_raw_targets(payload: &Value, tool_name: Option<&str>) -> Vec<String> {
-    let mut out = Vec::new();
-    let is_write = crate::policy::is_write_tool_name(tool_name);
-    if is_write {
-        let paths = mcp_tool_paths(payload);
-        if !paths.is_empty() {
-            out.extend(paths);
-            return out;
-        }
-        if let Some(args) = payload.pointer("/params/arguments") {
-            collect_string_leaves_filtered(args, true, &mut out);
-        }
-        return out;
-    }
-    if let Some(summary) = mcp_tool_command(payload) {
-        out.push(summary);
-    }
-    if let Some(args) = payload.pointer("/params/arguments") {
-        collect_string_leaves_filtered(args, false, &mut out);
-    }
-    out
-}
-
-/// Extract filesystem path arguments from MCP `params.arguments` for consistent Workspace Jail enforcement.
-pub fn mcp_tool_paths(payload: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(args) = payload.pointer("/params/arguments") {
-        collect_path_leaves(args, &mut out);
-    }
-    out
-}
-
-/// Extract proposed written content strings from MCP `params.arguments` for ASI06 memory poisoning checks.
-fn mcp_tool_write_contents(payload: &Value) -> Vec<String> {
-    match payload.pointer("/params/arguments") {
-        Some(args) => crate::protocol::extract_write_contents(args),
-        None => Vec::new(),
-    }
-}
-
-fn collect_path_leaves(value: &Value, out: &mut Vec<String>) {
-    const PATH_KEYS: &[&str] = &[
-        "path",
-        "file_path",
-        "filepath",
-        "file",
-        "filename",
-        "destination",
-        "dest",
-        "target",
-        "source",
-        "src",
-        "from",
-        "to",
-        "uri",
-        "dir",
-        "directory",
-    ];
-    match value {
-        Value::Object(map) => {
-            for (k, v) in map {
-                let lower = k.to_ascii_lowercase();
-                if PATH_KEYS.contains(&lower.as_str()) {
-                    if let Some(s) = v.as_str() {
-                        let clean = s.strip_prefix("file://").unwrap_or(s).trim();
-                        if !clean.is_empty() && !out.contains(&clean.to_string()) {
-                            out.push(clean.to_string());
-                        }
-                    } else if let Some(arr) = v.as_array() {
-                        for item in arr {
-                            if let Some(s) = item.as_str() {
-                                let clean = s.strip_prefix("file://").unwrap_or(s).trim();
-                                if !clean.is_empty() && !out.contains(&clean.to_string()) {
-                                    out.push(clean.to_string());
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    collect_path_leaves(v, out);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_path_leaves(item, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Build evaluation candidates from the combined call summary plus every string leaf inside
-/// `params.arguments` (with AST expansion), so shell payloads nested in JSON args are parsed.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn mcp_tool_candidates(payload: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(summary) = mcp_tool_command(payload) {
-        out.push(summary);
-    }
-    if let Some(args) = payload.pointer("/params/arguments") {
-        let mut leaves = Vec::new();
-        collect_string_leaves(args, &mut leaves);
-        for leaf in leaves {
-            out.extend(ast::expand(&leaf));
-            out.push(leaf);
-        }
-    }
-    out
-}
-
-fn collect_string_leaves_filtered(value: &Value, skip_content: bool, out: &mut Vec<String>) {
-    match value {
-        Value::String(s) if !s.trim().is_empty() => out.push(s.clone()),
-        Value::Array(items) => {
-            for item in items {
-                collect_string_leaves_filtered(item, skip_content, out);
-            }
-        }
-        Value::Object(map) => {
-            for (k, val) in map {
-                if skip_content
-                    && crate::protocol::FILE_CONTENT_KEYS.contains(&k.to_ascii_lowercase().as_str())
-                {
-                    continue;
-                }
-                collect_string_leaves_filtered(val, skip_content, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn collect_string_leaves(value: &Value, out: &mut Vec<String>) {
-    collect_string_leaves_filtered(value, false, out);
 }
 
 pub fn mcp_block_response(id: &Value, message: &str) -> String {

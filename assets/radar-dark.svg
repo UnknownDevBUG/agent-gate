@@ -1,118 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-label="agent-gate v1.4.1 vs v1.5.0 8-axis performance radar">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 510" width="820" height="510" role="img" aria-label="agent-gate v1.4.1 vs v1.5.0 8-axis comparison">
 <style>
-  .title { font: 700 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-  .sub   { font: 400 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-  .lbl   { font: 700 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-  .mono  { font: 500 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .monob { font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .lbl { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 600; }
+  .val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 400; }
+  .leg { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 500; }
 </style>
-<rect width="1200" height="660" rx="14" fill="#0d1117"/>
-<text x="36" y="42" class="title" fill="#e6edf3">agent-gate: 8-Axis Performance &amp; Capability Radar</text>
-<text x="36" y="64" class="sub" fill="#8b949e">Measured on Apple Silicon macOS (--release --locked --features ast, strict 22 rules, 25 runs)</text>
-<rect x="850" y="22" width="146" height="28" rx="7" fill="#f59e0b" fill-opacity="0.14" stroke="#f59e0b" stroke-width="1.5"/>
-<circle cx="866" cy="36" r="4.5" fill="#f59e0b"/>
-<text x="878" y="40" class="monob" fill="#e6edf3">v1.4.1 (Before)</text>
-<rect x="1010" y="22" width="154" height="28" rx="7" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-width="1.5"/>
-<circle cx="1026" cy="36" r="4.5" fill="#38bdf8"/>
-<text x="1038" y="40" class="monob" fill="#e6edf3">v1.5.0 (Current)</text>
-<rect x="36" y="84" width="668" height="546" rx="12" fill="#131922" stroke="#263244" stroke-width="1.2"/>
-<rect x="724" y="84" width="440" height="546" rx="12" fill="#131922" stroke="#263244" stroke-width="1.2"/>
-<polygon points="370.0,320.0 394.7,330.3 405.0,355.0 394.7,379.7 370.0,390.0 345.3,379.7 335.0,355.0 345.3,330.3" fill="none" stroke="#253347" stroke-width="1.0"/>
-<text x="376.0" y="324.0" class="mono" fill="#8b949e">20</text>
-<polygon points="370.0,285.0 419.5,305.5 440.0,355.0 419.5,404.5 370.0,425.0 320.5,404.5 300.0,355.0 320.5,305.5" fill="none" stroke="#253347" stroke-width="1.0"/>
-<text x="376.0" y="289.0" class="mono" fill="#8b949e">40</text>
-<polygon points="370.0,250.0 444.2,280.8 475.0,355.0 444.2,429.2 370.0,460.0 295.8,429.2 265.0,355.0 295.8,280.8" fill="none" stroke="#253347" stroke-width="1.0"/>
-<text x="376.0" y="254.0" class="mono" fill="#8b949e">60</text>
-<polygon points="370.0,215.0 469.0,256.0 510.0,355.0 469.0,454.0 370.0,495.0 271.0,454.0 230.0,355.0 271.0,256.0" fill="none" stroke="#253347" stroke-width="1.0"/>
-<text x="376.0" y="219.0" class="mono" fill="#8b949e">80</text>
-<polygon points="370.0,180.0 493.7,231.3 545.0,355.0 493.7,478.7 370.0,530.0 246.3,478.7 195.0,355.0 246.3,231.3" fill="none" stroke="#3b4d66" stroke-width="1.6"/>
-<text x="376.0" y="184.0" class="mono" fill="#8b949e">100</text>
-<line x1="370.0" y1="355.0" x2="370.0" y2="180.0" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="493.7" y2="231.3" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="545.0" y2="355.0" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="493.7" y2="478.7" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="370.0" y2="530.0" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="246.3" y2="478.7" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="195.0" y2="355.0" stroke="#253347" stroke-width="1.0"/>
-<line x1="370.0" y1="355.0" x2="246.3" y2="231.3" stroke="#253347" stroke-width="1.0"/>
-<polygon points="370.0,190.5 450.4,274.6 496.0,355.0 454.1,439.1 370.0,509.0 277.2,447.8 203.8,355.0 251.2,236.2" fill="#f59e0b" fill-opacity="0.14" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="6 4"/>
-<polygon points="370.0,187.0 486.3,238.7 531.0,355.0 487.6,472.6 370.0,523.0 251.2,473.8 203.8,355.0 252.4,237.4" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-width="2.8"/>
-<circle cx="370.0" cy="190.5" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="370.0" cy="187.0" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="450.4" cy="274.6" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="486.3" cy="238.7" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="496.0" cy="355.0" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="531.0" cy="355.0" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="454.1" cy="439.1" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="487.6" cy="472.6" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="370.0" cy="509.0" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="370.0" cy="523.0" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="277.2" cy="447.8" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="251.2" cy="473.8" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="203.8" cy="355.0" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="203.8" cy="355.0" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<circle cx="251.2" cy="236.2" r="3.5" fill="#f59e0b" stroke="#131922" stroke-width="1.5"/>
-<circle cx="252.4" cy="237.4" r="4.2" fill="#38bdf8" stroke="#131922" stroke-width="1.5"/>
-<text x="370.0" y="140.0" text-anchor="middle" class="lbl" fill="#e6edf3">Runtime Speed</text>
-<text x="370.0" y="155.0" text-anchor="middle" class="mono" fill="#8b949e">p95: 14.14 → 13.87 ms</text>
-<text x="515.3" y="213.7" text-anchor="start" class="lbl" fill="#e6edf3">Operational UX</text>
-<text x="515.3" y="228.7" text-anchor="start" class="mono" fill="#8b949e">run --proxy / allow / TUI A</text>
-<text x="573.0" y="353.0" text-anchor="start" class="lbl" fill="#e6edf3">IDE &amp; MCP</text>
-<text x="573.0" y="368.0" text-anchor="start" class="mono" fill="#8b949e">JSON + Zed + Codex</text>
-<text x="515.3" y="492.3" text-anchor="start" class="lbl" fill="#e6edf3">Self-Healing</text>
-<text x="515.3" y="507.3" text-anchor="start" class="mono" fill="#8b949e">doctor --fix (lock-safe)</text>
-<text x="370.0" y="566.0" text-anchor="middle" class="lbl" fill="#e6edf3">Test Assurance</text>
-<text x="370.0" y="581.0" text-anchor="middle" class="mono" fill="#8b949e">115 → 122 tests (100%)</text>
-<text x="224.7" y="492.3" text-anchor="end" class="lbl" fill="#e6edf3">Docs &amp; GH Sync</text>
-<text x="224.7" y="507.3" text-anchor="end" class="mono" fill="#8b949e">STD-ARCH + 6-file check</text>
-<text x="167.0" y="353.0" text-anchor="end" class="lbl" fill="#e6edf3">Zero-Bloat Deps</text>
-<text x="167.0" y="368.0" text-anchor="end" class="mono" fill="#8b949e">180 → 180 crates (+0)</text>
-<text x="224.7" y="213.7" text-anchor="end" class="lbl" fill="#e6edf3">Binary &amp; RAM</text>
-<text x="224.7" y="228.7" text-anchor="end" class="mono" fill="#8b949e">4.23 → 4.26 MB | 0 idle</text>
-<text x="746" y="114" class="lbl" style="font-size:16px" fill="#e6edf3">Measured Delta (v1.4.1 → v1.5.0)</text>
-<text x="746" y="133" class="sub" fill="#8b949e">Verified gains and trade-offs across all 8 axes</text>
-<rect x="744" y="152" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="171" class="lbl" style="font-size:13px" fill="#e6edf3">Runtime Speed</text>
-<text x="756" y="188" class="mono" fill="#8b949e">p95: 14.14 → 13.87 ms</text>
-<text x="1132" y="171" text-anchor="end" class="monob" fill="#38bdf8">94 → 96</text>
-<text x="1132" y="188" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+2 (faster p95)</text>
-<rect x="744" y="204" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="223" class="lbl" style="font-size:13px" fill="#e6edf3">Operational UX</text>
-<text x="756" y="240" class="mono" fill="#8b949e">run --proxy / allow / TUI A</text>
-<text x="1132" y="223" text-anchor="end" class="monob" fill="#38bdf8">65 → 94</text>
-<text x="1132" y="240" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+29 (1-cmd ops)</text>
-<rect x="744" y="256" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="275" class="lbl" style="font-size:13px" fill="#e6edf3">IDE &amp; MCP</text>
-<text x="756" y="292" class="mono" fill="#8b949e">JSON + Zed + Codex</text>
-<text x="1132" y="275" text-anchor="end" class="monob" fill="#38bdf8">72 → 92</text>
-<text x="1132" y="292" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+20 (+2 clients)</text>
-<rect x="744" y="308" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="327" class="lbl" style="font-size:13px" fill="#e6edf3">Self-Healing</text>
-<text x="756" y="344" class="mono" fill="#8b949e">doctor --fix (lock-safe)</text>
-<text x="1132" y="327" text-anchor="end" class="monob" fill="#38bdf8">68 → 95</text>
-<text x="1132" y="344" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+27 (auto-repair)</text>
-<rect x="744" y="360" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="379" class="lbl" style="font-size:13px" fill="#e6edf3">Test Assurance</text>
-<text x="756" y="396" class="mono" fill="#8b949e">115 → 122 tests (100%)</text>
-<text x="1132" y="379" text-anchor="end" class="monob" fill="#38bdf8">88 → 96</text>
-<text x="1132" y="396" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+8 (+7 tests)</text>
-<rect x="744" y="412" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="431" class="lbl" style="font-size:13px" fill="#e6edf3">Docs &amp; GH Sync</text>
-<text x="756" y="448" class="mono" fill="#8b949e">STD-ARCH + 6-file check</text>
-<text x="1132" y="431" text-anchor="end" class="monob" fill="#38bdf8">75 → 96</text>
-<text x="1132" y="448" text-anchor="end" class="monob" style="font-size:11px" fill="#22c55e">+21 (zero-drift)</text>
-<rect x="744" y="464" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="483" class="lbl" style="font-size:13px" fill="#e6edf3">Zero-Bloat Deps</text>
-<text x="756" y="500" class="mono" fill="#8b949e">180 → 180 crates (+0)</text>
-<text x="1132" y="483" text-anchor="end" class="monob" fill="#38bdf8">95 → 95</text>
-<text x="1132" y="500" text-anchor="end" class="monob" style="font-size:11px" fill="#8b949e">0 (no new crates)</text>
-<rect x="744" y="516" width="400" height="46" rx="8" fill="#18212e" stroke="#263244" stroke-width="0.8"/>
-<text x="756" y="535" class="lbl" style="font-size:13px" fill="#e6edf3">Binary &amp; RAM</text>
-<text x="756" y="552" class="mono" fill="#8b949e">4.23 → 4.26 MB | 0 idle</text>
-<text x="1132" y="535" text-anchor="end" class="monob" fill="#38bdf8">96 → 95</text>
-<text x="1132" y="552" text-anchor="end" class="monob" style="font-size:11px" fill="#f87171">-1 (+30 KB)</text>
-<rect x="744" y="572" width="400" height="44" rx="8" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.2"/>
-<text x="756" y="592" class="lbl" style="font-size:13.5px" fill="#e6edf3">8-Axis Composite Score</text>
-<text x="756" y="608" class="mono" fill="#8b949e">0 MB idle | 0 new crates | 122/122 tests PASS</text>
-<text x="1132" y="599" text-anchor="end" class="monob" style="font-size:16px" fill="#22c55e">81.6 → 94.9</text>
+<line x1="306" y1="20" x2="332" y2="20" stroke="#8b949e" stroke-width="1.6" stroke-dasharray="4 3"/>
+<text x="340" y="24" class="leg" fill="#8b949e">v1.4.1</text>
+<line x1="422" y1="20" x2="448" y2="20" stroke="#58a6ff" stroke-width="2.2"/>
+<text x="456" y="24" class="leg" fill="#e6edf3">v1.5.0</text>
+<polygon points="410.0,230.5 439.3,242.7 451.5,272.0 439.3,301.3 410.0,313.5 380.7,301.3 368.5,272.0 380.7,242.7" fill="none" stroke="#30363d" stroke-width="0.8"/>
+<polygon points="410.0,189.0 468.7,213.3 493.0,272.0 468.7,330.7 410.0,355.0 351.3,330.7 327.0,272.0 351.3,213.3" fill="none" stroke="#30363d" stroke-width="0.8"/>
+<polygon points="410.0,147.5 498.0,184.0 534.5,272.0 498.0,360.0 410.0,396.5 322.0,360.0 285.5,272.0 322.0,184.0" fill="none" stroke="#30363d" stroke-width="0.8"/>
+<polygon points="410.0,106.0 527.4,154.6 576.0,272.0 527.4,389.4 410.0,438.0 292.6,389.4 244.0,272.0 292.6,154.6" fill="none" stroke="#484f58" stroke-width="1.1"/>
+<line x1="410.0" y1="272.0" x2="410.0" y2="106.0" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="527.4" y2="154.6" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="576.0" y2="272.0" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="527.4" y2="389.4" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="410.0" y2="438.0" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="292.6" y2="389.4" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="244.0" y2="272.0" stroke="#30363d" stroke-width="0.8"/>
+<line x1="410.0" y1="272.0" x2="292.6" y2="154.6" stroke="#30363d" stroke-width="0.8"/>
+<polygon points="410.0,119.3 480.4,201.6 493.0,272.0 468.7,330.7 410.0,421.4 331.4,350.6 244.0,272.0 297.3,159.3" fill="none" stroke="#8b949e" stroke-width="1.6" stroke-dasharray="5 4"/>
+<polygon points="410.0,114.3 518.0,164.0 576.0,272.0 521.5,383.5 410.0,431.4 292.6,389.4 244.0,272.0 298.5,160.5" fill="#58a6ff" fill-opacity="0.11" stroke="#58a6ff" stroke-width="2.2"/>
+<circle cx="410.0" cy="114.3" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="518.0" cy="164.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="576.0" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="521.5" cy="383.5" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="410.0" cy="431.4" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="292.6" cy="389.4" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="244.0" cy="272.0" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<circle cx="298.5" cy="160.5" r="3.2" fill="#58a6ff" stroke="#0d1117" stroke-width="1.2"/>
+<text x="410.0" y="66.0" text-anchor="middle" class="lbl" fill="#e6edf3">p95 Latency</text>
+<text x="410.0" y="81.0" text-anchor="middle" class="val" fill="#8b949e">14.14 -&gt; 13.87 ms</text>
+<text x="550.9" y="137.1" text-anchor="start" class="lbl" fill="#e6edf3">CLI Ergonomics</text>
+<text x="550.9" y="152.1" text-anchor="start" class="val" fill="#8b949e">run --proxy / allow</text>
+<text x="606.0" y="270.0" text-anchor="start" class="lbl" fill="#e6edf3">MCP Formats</text>
+<text x="606.0" y="285.0" text-anchor="start" class="val" fill="#8b949e">2/4 -&gt; 4/4 (Zed+Codex)</text>
+<text x="550.9" y="402.9" text-anchor="start" class="lbl" fill="#e6edf3">Self-Healing</text>
+<text x="550.9" y="417.9" text-anchor="start" class="val" fill="#8b949e">doctor --fix</text>
+<text x="410.0" y="474.0" text-anchor="middle" class="lbl" fill="#e6edf3">Test Suite</text>
+<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#8b949e">115 -&gt; 122 passing</text>
+<text x="269.1" y="402.9" text-anchor="end" class="lbl" fill="#e6edf3">Docs &amp; Sync</text>
+<text x="269.1" y="417.9" text-anchor="end" class="val" fill="#8b949e">4/6 -&gt; 6/6 files</text>
+<text x="214.0" y="270.0" text-anchor="end" class="lbl" fill="#e6edf3">Dep Discipline</text>
+<text x="214.0" y="285.0" text-anchor="end" class="val" fill="#8b949e">180 -&gt; 180 crates</text>
+<text x="269.1" y="137.1" text-anchor="end" class="lbl" fill="#e6edf3">Binary Footprint</text>
+<text x="269.1" y="152.1" text-anchor="end" class="val" fill="#8b949e">4.23 -&gt; 4.26 MB</text>
 </svg>

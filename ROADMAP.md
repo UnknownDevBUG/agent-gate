@@ -32,7 +32,6 @@ Every release keeps the same core constraints:
 | [#18](https://github.com/UnknownDevBUG/agent-gate/issues/18) | P0 | `agent-gate doctor --fix` — idempotent upgrade of IDE hook matchers, automatic wrapping of newly added stdio MCP servers, and policy pack checks |
 | [#19](https://github.com/UnknownDevBUG/agent-gate/issues/19) | P1 | Quick-Allow (`agent-gate allow` + TUI action) — insert narrow `allow` rules safely while respecting OS-locked policies |
 | [#20](https://github.com/UnknownDevBUG/agent-gate/issues/20) | P1 | Extended `mcp-wrap` discovery for Zed (`context_servers` JSONC) and Codex CLI (`config.toml`) |
-| PR [#13](https://github.com/UnknownDevBUG/agent-gate/pull/13), [#14](https://github.com/UnknownDevBUG/agent-gate/pull/14) | P1 | Dependency and GitHub Actions maintenance (`tree-sitter` compatibility and SHA pins) |
 
 ### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/2) — Formal Security Reporting & Memory Guard
 

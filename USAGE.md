@@ -196,7 +196,14 @@ agent-gate tui
 
 #### Outbound proxy DLP and token budgets
 
-To inspect outbound LLM API calls and block secret leaks before they leave your machine, start the loopback proxy (`127.0.0.1` only, no root CA needed):
+For one-command zero-daemon DLP and token tracking on a single agent run, use `--proxy` (binds an ephemeral loopback port `127.0.0.1:0`, injects `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` / `GEMINI_BASE_URL`, and shuts down immediately when the agent exits):
+
+```sh
+agent-gate run --proxy -- claude
+agent-gate run --proxy --upstream https://api.deepseek.com -- aider
+```
+
+Or run the loopback proxy manually (`127.0.0.1` only, no root CA needed):
 
 ```sh
 agent-gate proxy --port 4318

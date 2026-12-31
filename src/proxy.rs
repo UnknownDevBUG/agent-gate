@@ -5,8 +5,9 @@
 //! authentication headers before logging, and records metadata + token counts only.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,6 +38,127 @@ pub struct ProxyOptions {
     pub upstream: Option<String>,
     /// Optional label recorded as `agent` when caller doesn't send `x-agent-gate-agent`.
     pub agent: Option<String>,
+}
+
+/// Ephemeral loopback reverse proxy started for a single `agent-gate run --proxy` invocation.
+/// Stops accepting and releases the loopback port automatically on `Drop`.
+pub struct EphemeralProxy {
+    addr: SocketAddr,
+    has_custom_upstream: bool,
+    shutdown: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl EphemeralProxy {
+    #[cfg(test)]
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Provider base URL environment variables pointing child agents at this ephemeral proxy.
+    pub fn env_vars(&self) -> Vec<(&'static str, String)> {
+        let base = format!("http://{}", self.addr);
+        if self.has_custom_upstream {
+            vec![
+                ("AGENT_GATE_PROXY_URL", base.clone()),
+                ("ANTHROPIC_BASE_URL", base.clone()),
+                ("OPENAI_BASE_URL", base.clone()),
+                ("DEEPSEEK_BASE_URL", base.clone()),
+                ("GEMINI_BASE_URL", base.clone()),
+                ("GEMINI_API_BASE", base.clone()),
+                ("OLLAMA_HOST", base),
+            ]
+        } else {
+            vec![
+                ("AGENT_GATE_PROXY_URL", base.clone()),
+                ("ANTHROPIC_BASE_URL", format!("{base}/anthropic")),
+                ("OPENAI_BASE_URL", format!("{base}/openai/v1")),
+                ("DEEPSEEK_BASE_URL", format!("{base}/deepseek/v1")),
+                ("GEMINI_BASE_URL", format!("{base}/gemini")),
+                ("GEMINI_API_BASE", format!("{base}/gemini")),
+                ("OLLAMA_HOST", format!("{base}/ollama")),
+            ]
+        }
+    }
+
+    /// Explicitly stop the background listener thread and release the loopback socket.
+    pub fn stop(mut self) {
+        self.shutdown_inner();
+    }
+
+    fn shutdown_inner(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        // Wake the blocking `accept()` loop cleanly on loopback.
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for EphemeralProxy {
+    fn drop(&mut self) {
+        self.shutdown_inner();
+    }
+}
+
+/// Bind an ephemeral loopback proxy (`127.0.0.1:0` when `opts.port == 0`) on a background thread.
+pub fn start_ephemeral(
+    traffic_cfg: TrafficConfig,
+    audit_path: PathBuf,
+    opts: ProxyOptions,
+) -> Result<EphemeralProxy> {
+    if opts.host != "127.0.0.1" && opts.host != "localhost" && opts.host != "::1" {
+        bail!(
+            "refusing to bind proxy to non-loopback address '{}'",
+            opts.host
+        );
+    }
+    let addr = format!("{}:{}", opts.host, opts.port);
+    let listener = TcpListener::bind(&addr)
+        .with_context(|| format!("cannot bind ephemeral agent-gate proxy on {addr}"))?;
+    let actual_addr = listener.local_addr()?;
+    listener
+        .set_nonblocking(true)
+        .context("cannot configure non-blocking ephemeral proxy listener")?;
+    let has_custom_upstream = opts.upstream.is_some();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown_loop = Arc::clone(&shutdown);
+    let shared_cfg = Arc::new(traffic_cfg);
+    let shared_audit = Arc::new(audit_path);
+    let shared_opts = Arc::new(opts);
+
+    let handle = thread::spawn(move || {
+        while !shutdown_loop.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if shutdown_loop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let _ = stream.set_nonblocking(false);
+                    let cfg = Arc::clone(&shared_cfg);
+                    let audit_p = Arc::clone(&shared_audit);
+                    let o = Arc::clone(&shared_opts);
+                    thread::spawn(move || {
+                        if let Err(err) = handle_connection(stream, &cfg, &audit_p, &o) {
+                            eprintln!("agent-gate proxy: {err:#}");
+                        }
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(EphemeralProxy {
+        addr: actual_addr,
+        has_custom_upstream,
+        shutdown,
+        handle: Some(handle),
+    })
 }
 
 /// Start the local opt-in reverse proxy on `127.0.0.1:<port>`.
@@ -1409,6 +1531,95 @@ mod tests {
         assert!(resp.contains("agent_gate_dlp"), "resp: {resp}");
 
         proxy_thread.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ephemeral_proxy_enforces_dlp_builds_env_and_closes_port_on_stop() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-ephemeral-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = TrafficConfig {
+            path: dir.join("traffic.jsonl"),
+            ..Default::default()
+        };
+        let audit_path = dir.join("audit.jsonl");
+
+        // Non-loopback host must be rejected fail-closed.
+        let bad = start_ephemeral(
+            cfg.clone(),
+            audit_path.clone(),
+            ProxyOptions {
+                host: "0.0.0.0".to_string(),
+                port: 0,
+                upstream: None,
+                agent: Some("test-agent".to_string()),
+            },
+        );
+        assert!(bad.is_err());
+
+        let ep = match start_ephemeral(
+            cfg,
+            audit_path,
+            ProxyOptions {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                upstream: None,
+                agent: Some("test-agent".to_string()),
+            },
+        ) {
+            Ok(ep) => ep,
+            Err(e) if e.to_string().contains("Permission denied") => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to start ephemeral proxy: {e:#}"),
+        };
+        let addr = ep.addr();
+        assert_ne!(addr.port(), 0);
+
+        let envs: std::collections::HashMap<&str, String> = ep.env_vars().into_iter().collect();
+        assert_eq!(envs["AGENT_GATE_PROXY_URL"], format!("http://{addr}"));
+        assert_eq!(
+            envs["ANTHROPIC_BASE_URL"],
+            format!("http://{addr}/anthropic")
+        );
+        assert_eq!(envs["OPENAI_BASE_URL"], format!("http://{addr}/openai/v1"));
+        assert_eq!(envs["GEMINI_BASE_URL"], format!("http://{addr}/gemini"));
+
+        let mut client = match TcpStream::connect(addr) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                ep.stop();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            Err(e) => panic!("failed to connect to ephemeral proxy: {e}"),
+        };
+        let leaked = format!(
+            r#"{{"prompt":"key={}"}}"#,
+            ["AKIA", "IOSFODNN7EXAMPLE"].concat()
+        );
+        write!(
+            client,
+            "POST /anthropic/v1/messages HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{leaked}",
+            leaked.len()
+        )
+        .unwrap();
+        client.flush().unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403 Forbidden"), "resp: {resp}");
+        assert!(resp.contains("agent_gate_dlp"), "resp: {resp}");
+
+        ep.stop();
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err(),
+            "ephemeral proxy port {addr} must be closed immediately after stop()"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

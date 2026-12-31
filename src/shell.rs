@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 
 use crate::config::{Action, Mode};
 use crate::policy::CompiledPolicy;
-use crate::{alerts, audit, security};
+use crate::{alerts, audit, proxy, security};
 
 const MAX_SHELL_INPUT_BYTES: usize = 1024 * 1024;
 
@@ -112,7 +112,12 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-pub fn run_wrap(policy_path: &Path, command: &[String]) -> Result<ExitCode> {
+pub fn run_wrap(
+    policy_path: &Path,
+    command: &[String],
+    enable_proxy: bool,
+    proxy_upstream: Option<String>,
+) -> Result<ExitCode> {
     let exe = std::env::current_exe().context("cannot resolve agent-gate binary path")?;
     let wrapper = audit::resolve_path(Path::new("~/.local/share/agent-gate/shell-wrapper"));
     if let Some(parent) = wrapper.parent() {
@@ -149,14 +154,46 @@ pub fn run_wrap(policy_path: &Path, command: &[String]) -> Result<ExitCode> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| wrapped_agent_name(&command[0]));
-    let status = ProcessCommand::new(&command[0])
+
+    let ephemeral_proxy = if enable_proxy {
+        // Fail closed when `--proxy` is requested and the policy cannot be loaded.
+        let cfg = crate::load_config(policy_path).with_context(|| {
+            format!("cannot load policy for --proxy: {}", policy_path.display())
+        })?;
+        let handle = proxy::start_ephemeral(
+            cfg.traffic,
+            cfg.audit.path,
+            proxy::ProxyOptions {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                upstream: proxy_upstream,
+                agent: Some(wrapped_agent.clone()),
+            },
+        )?;
+        Some(handle)
+    } else {
+        None
+    };
+
+    let mut child = ProcessCommand::new(&command[0]);
+    child
         .args(&command[1..])
         .env("SHELL", &wrapper)
         .env("AGENT_GATE_REAL_SHELL", &real_shell)
         .env("AGENT_GATE_POLICY", &policy_abs)
-        .env("AGENT_GATE_AGENT", &wrapped_agent)
+        .env("AGENT_GATE_AGENT", &wrapped_agent);
+    if let Some(ep) = ephemeral_proxy.as_ref() {
+        for (k, v) in ep.env_vars() {
+            child.env(k, v);
+        }
+    }
+
+    let status = child
         .status()
         .with_context(|| format!("cannot start agent command: {}", command[0]))?;
+    if let Some(ep) = ephemeral_proxy {
+        ep.stop();
+    }
     Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
 }
 

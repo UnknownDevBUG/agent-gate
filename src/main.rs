@@ -208,6 +208,12 @@ enum Command {
     /// Run any AI agent with SHELL pointing at agent-gate (alias: `run`)
     #[command(visible_alias = "run")]
     Wrap {
+        /// Start an ephemeral loopback proxy (127.0.0.1:0) with DLP & token tracking for this run
+        #[arg(long)]
+        proxy: bool,
+        /// Optional default upstream base URL for --proxy (e.g. https://api.deepseek.com)
+        #[arg(long, requires = "proxy")]
+        upstream: Option<String>,
         /// Agent command to run, e.g. `-- claude` or `-- aider`
         #[arg(
             trailing_var_arg = true,
@@ -376,7 +382,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         } => run_logs(&policy_path, limit, file, action.as_deref(), json),
         Command::ShowConfig { json } => run_show_config(&policy_path, json),
         Command::McpProxy { command } => mcp::run(&policy_path, &command),
-        Command::Wrap { command } => shell::run_wrap(&policy_path, &command),
+        Command::Wrap {
+            proxy,
+            upstream,
+            command,
+        } => shell::run_wrap(&policy_path, &command, proxy, upstream),
         Command::Shell { args } => shell::run_shell(&policy_path, &args),
         Command::Lock { all } => {
             let cfg = load_config(&policy_path).ok();

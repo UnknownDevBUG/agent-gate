@@ -120,6 +120,7 @@ For **any** CLI agent (no hooks or MCP required), or with an **OS Kernel Sandbox
 
 ```sh
 eval "$(agent-gate env)" && ag <any-ai-agent>
+agent-gate run --proxy -- <any-ai-agent>        # ephemeral loopback DLP + token proxy (closes on exit)
 agent-gate sandbox -- <any-ai-agent>            # blocks ~/.ssh, ~/.aws, writes outside $PWD
 agent-gate sandbox --no-net -- <any-ai-agent>   # offline mode (localhost only)
 ```
@@ -283,7 +284,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `show-config [--json]` | print effective merged policy as YAML or JSON |
 | `mcp-proxy -- <cmd>` | MCP stdio proxy: gates `tools/call`, detects `tools/list` rug pulls, blocks indirect prompt injection in tool outputs |
 | `sandbox [--no-net] [--allow-write P] [--dry-run] -- <cmd>` | run any agent inside an OS-level sandbox (macOS `sandbox-exec` / Linux `bwrap`) blocking credential reads and writes outside `$PWD` |
-| `wrap` / `run -- <agent>` | run any AI agent or local CLI with `SHELL` pointing at the shim and `AGENT_GATE_AGENT` set |
+| `wrap` / `run [--proxy] [--upstream U] -- <agent>` | run any AI agent or local CLI with `SHELL` pointing at the shim, `AGENT_GATE_AGENT` set, and optional ephemeral loopback DLP/token proxy (`--proxy`) that closes on exit |
 | `shell` | shell shim: checks `-c` arguments through the policy engine, then execs the real shell |
 | `tui [--tab guard\|tokens\|settings]` | interactive terminal monitor (Guard events, Tokens & Traffic, Settings, and `?` About) |
 

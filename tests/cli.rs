@@ -893,3 +893,183 @@ fn workspace_jail_circuit_breaker_and_sandbox_dry_run_work() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn run_proxy_injects_env_enforces_dlp_forwards_and_tears_down() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::Duration;
+
+    let dir = temp_dir("run-proxy");
+    let audit_file = dir.join("audit.jsonl");
+    let traffic_file = dir.join("traffic.jsonl");
+    let pol = dir.join("policy.yaml");
+    fs::write(
+        &pol,
+        format!(
+            "version: 1\nmode: enforce\naudit:\n  path: {}\ntraffic:\n  path: {}\n  block_secrets: true\nrules: []\n",
+            audit_file.to_string_lossy().replace('\\', "/"),
+            traffic_file.to_string_lossy().replace('\\', "/"),
+        ),
+    )
+    .unwrap();
+
+    // Missing policy with --proxy must fail closed.
+    let missing_pol = dir.join("does-not-exist.yaml");
+    let fail_closed = Command::new(bin())
+        .args([
+            "--policy",
+            missing_pol.to_str().unwrap(),
+            "run",
+            "--proxy",
+            "--",
+            "/bin/sh",
+            "-c",
+            "echo should-not-run",
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_closed.status.success());
+
+    let upstream = match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        Err(e) => panic!("failed to bind mock upstream: {e}"),
+    };
+    let upstream_addr = upstream.local_addr().unwrap();
+    let upstream_thread = thread::spawn(move || {
+        if let Ok((mut conn, _)) = upstream.accept() {
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            if content_len > 0 {
+                let mut body = vec![0u8; content_len];
+                let _ = reader.read_exact(&mut body);
+            }
+            let reply = r#"{"id":"msg_1","model":"claude-sonnet-4","usage":{"input_tokens":120,"output_tokens":30}}"#;
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            let _ = conn.flush();
+        }
+    });
+
+    let mut child = Command::new(bin())
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "run",
+            "--proxy",
+            "--upstream",
+            &format!("http://{upstream_addr}"),
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf '%s|%s|%s|%s\n' \"$AGENT_GATE_PROXY_URL\" \"$ANTHROPIC_BASE_URL\" \"$OPENAI_BASE_URL\" \"$GEMINI_BASE_URL\"; read _ || true",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdout_reader = BufReader::new(child.stdout.take().unwrap());
+    let mut env_line = String::new();
+    stdout_reader.read_line(&mut env_line).unwrap();
+    let env_parts: Vec<&str> = env_line.trim().split('|').collect();
+    assert_eq!(env_parts.len(), 4, "env_line: {env_line:?}");
+    let proxy_url = env_parts[0];
+    assert!(
+        proxy_url.starts_with("http://127.0.0.1:"),
+        "url: {proxy_url}"
+    );
+    assert_eq!(env_parts[1], proxy_url);
+    assert_eq!(env_parts[2], proxy_url);
+    assert_eq!(env_parts[3], proxy_url);
+    let proxy_addr: std::net::SocketAddr =
+        proxy_url.strip_prefix("http://").unwrap().parse().unwrap();
+
+    // 1. Outbound request leaking an AWS access key must be blocked with HTTP 403.
+    let mut dlp_client = match TcpStream::connect(proxy_addr) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            drop(child.stdin.take());
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        Err(e) => panic!("failed to connect to ephemeral proxy {proxy_addr}: {e}"),
+    };
+    let bad_body = format!(
+        r#"{{"model":"claude-sonnet-4","messages":[{{"role":"user","content":"{}"}}]}}"#,
+        ["AKIA", "IOSFODNN7EXAMPLE"].concat()
+    );
+    write!(
+        dlp_client,
+        "POST /v1/messages HTTP/1.1\r\nHost: {proxy_addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_body}",
+        bad_body.len()
+    )
+    .unwrap();
+    dlp_client.flush().unwrap();
+    let mut dlp_resp = String::new();
+    dlp_client.read_to_string(&mut dlp_resp).unwrap();
+    assert!(dlp_resp.contains("403 Forbidden"), "dlp_resp: {dlp_resp}");
+
+    // 2. Clean request forwards to mock upstream and returns 200 OK.
+    let mut ok_client = TcpStream::connect(proxy_addr).unwrap();
+    let ok_body = r#"{"model":"claude-sonnet-4","messages":[{"role":"user","content":"hello"}]}"#;
+    write!(
+        ok_client,
+        "POST /v1/messages HTTP/1.1\r\nHost: {proxy_addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+        ok_body.len()
+    )
+    .unwrap();
+    ok_client.flush().unwrap();
+    let mut ok_resp = String::new();
+    ok_client.read_to_string(&mut ok_resp).unwrap();
+    assert!(ok_resp.contains("200 OK"), "ok_resp: {ok_resp}");
+
+    // Release child stdin so the wrapped command exits cleanly.
+    drop(child.stdin.take());
+    let status = child.wait().unwrap();
+    assert!(status.success(), "child status: {status}");
+    upstream_thread.join().unwrap();
+
+    // 3. Ephemeral proxy port must be closed immediately after exit (0 MB idle / 0 open ports).
+    assert!(
+        TcpStream::connect_timeout(&proxy_addr, Duration::from_millis(200)).is_err(),
+        "ephemeral proxy port {proxy_addr} remained open after child exited"
+    );
+
+    let traffic_log = fs::read_to_string(&traffic_file).unwrap();
+    assert!(
+        traffic_log.contains("\"status\":403"),
+        "traffic: {traffic_log}"
+    );
+    assert!(
+        traffic_log.contains("\"status\":200"),
+        "traffic: {traffic_log}"
+    );
+    assert!(
+        traffic_log.contains("\"input_tokens\":120"),
+        "traffic: {traffic_log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

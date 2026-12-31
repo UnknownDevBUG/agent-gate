@@ -18,20 +18,12 @@ Every release keeps the same core constraints:
 
 - **`v1.0.0` to `v1.2.0`:** Policy Schema v1, universal hooks, MCP stdio proxy, macOS/Linux OS kernel sandbox, outbound proxy DLP (`HTTP 403`), `scan-repo`, RustSec CVE CI gate.
 - **`v1.3.0`:** Central policy evaluator across hooks/MCP/shell, MCP batch and workspace jail enforcement, kernel `--no-net` isolation, fail-closed kernel audit locking, gzip DLP rejection (`HTTP 415`).
-- **`v1.4.1` (current):** Semantic `rm`/`git` flag normalization across all builds, heredoc AST expansion, `Write`/`Edit` body content isolation (0 false positives), Claude `WebFetch` hook, `audit.fail_closed`, Public Threat Model (`SECURITY.md`), and security corpus tests.
+- **`v1.4.1`:** Semantic `rm`/`git` flag normalization across all builds, heredoc AST expansion, `Write`/`Edit` body content isolation (0 false positives), Claude `WebFetch` hook, `audit.fail_closed`, Public Threat Model (`SECURITY.md`), and security corpus tests.
+- **`v1.5.0` (current):** Ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), idempotent lock-safe `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow CLI and TUI `A` ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed JSONC and Codex TOML `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20)), and `tree-sitter 0.27.3`.
 
 ---
 
 ## Planned releases
-
-### [v1.5.0](https://github.com/UnknownDevBUG/agent-gate/milestone/1): Zero-Friction UX and Extended Ecosystem
-
-| Issue | Priority | Scope |
-| --- | --- | --- |
-| [#17](https://github.com/UnknownDevBUG/agent-gate/issues/17) | P0 | `agent-gate run --proxy -- <agent>`: ephemeral loopback proxy (`127.0.0.1:0`) with automatic `*_BASE_URL` injection and clean teardown on exit *(done on `main`)* |
-| [#18](https://github.com/UnknownDevBUG/agent-gate/issues/18) | P0 | `agent-gate doctor --fix`: idempotent upgrade of IDE hook matchers, automatic wrapping of newly added stdio MCP servers, and policy pack staleness checks *(done on `main`)* |
-| [#19](https://github.com/UnknownDevBUG/agent-gate/issues/19) | P1 | Quick-Allow (`agent-gate allow` and TUI `A` action): insert narrow `allow` rules safely while respecting OS-locked policies *(done on `main`)* |
-| [#20](https://github.com/UnknownDevBUG/agent-gate/issues/20) | P1 | Extended `mcp-wrap` discovery for Zed (`context_servers` JSONC) and Codex CLI (`config.toml`) *(done on `main`)* |
 
 ### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/2): Formal Security Reporting and Memory Guard
 

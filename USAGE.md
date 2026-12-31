@@ -54,9 +54,9 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v1.4.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v1.5.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v1.4.1-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v1.5.0-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
@@ -179,7 +179,7 @@ agent-gate tui
 
 #### Guard tab (`[1] Guard`)
 
-![Annotated Live Monitor Guard tab](assets/v1.4/tui-monitor-annotated.png)
+![Annotated Live Monitor Guard tab](assets/v1.5/tui-monitor-annotated.png)
 
 1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
 2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
@@ -188,7 +188,7 @@ agent-gate tui
 
 #### Tokens and background traffic tab (`[2] Tokens & Traffic`)
 
-![Annotated Live Monitor Tokens and Traffic tab](assets/v1.4/tui-tokens-annotated.png)
+![Annotated Live Monitor Tokens and Traffic tab](assets/v1.5/tui-tokens-annotated.png)
 
 1. **Rolling token summary and idle burn alert:** Tracks `1h`, `24h`, and `7d` token totals and highlights background calls (`[BG]`) made while no user activity occurred.
 2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.
@@ -267,7 +267,7 @@ For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGEN
 
 ## 4. Command and policy reference
 
-### CLI commands (26 subcommands)
+### CLI commands (27 subcommands)
 
 | Group | Command | Purpose |
 | --- | --- | --- |

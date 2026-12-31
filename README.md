@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v1.4.1 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v1.5.0 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, AST heredoc expansion, Write content isolation (0 false positives), OS kernel sandbox, outbound proxy DLP (`403`/`415`), and hash-chained audit verification.*
@@ -80,9 +80,9 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v1.4.1 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v1.5.0 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v1.4.1 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v1.5.0 Live Monitor: Tokens & Traffic tab" width="100%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -101,9 +101,17 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `10.7 ms` | `12.7 ms` | `6.4 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | `~0.9%` CPU while open |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.2 MB`** | Single native binary |
+| **Release binary (`--features ast`)** | — | — | **`4.26 MB`** | Single native binary (`0` new crates in `v1.5.0`) |
 
-*(The ~10 ms wall-clock time includes OS process spawn, YAML parse, regex compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
+*(The ~10–14 ms wall-clock time includes OS process spawn, YAML parse, regex compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/radar-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/radar-light.svg" />
+    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v1.5.0 8-axis performance radar" width="100%" />
+  </picture>
+</div>
 
 ## Install & quick setup
 
@@ -329,9 +337,8 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 ## Roadmap
 
-Planned milestones from `v1.5.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
+Planned milestones from `v1.6.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v1.5.0` (Zero-friction UX):** ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed & Codex `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20))
 - **`v1.6.0` (Formal reports & memory guard):** print-ready HTML/PDF, Markdown, and SARIF security reports with OWASP impact analysis ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)) plus agent memory poisoning guard ([#22](https://github.com/UnknownDevBUG/agent-gate/issues/22))
 - **`v2.0.0` (Zero-Trust runtime core):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
 - **`v2.1.0` to `v3.0.0` (Autonomy & governance):** Autonomy Dial (`L0`–`L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))

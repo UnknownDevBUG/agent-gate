@@ -93,7 +93,13 @@ def main() -> int:
         if f"`v{ver}` (current)" not in roadmap_text:
             errors.append(f"ROADMAP.md does not list `v{ver}` (current) under shipped foundation")
 
-    for asset in ("assets/demo.gif", "assets/tui-monitor.png", "assets/tui-tokens.png"):
+    for asset in (
+        "assets/demo.gif",
+        "assets/tui-monitor.png",
+        "assets/tui-tokens.png",
+        "assets/radar-dark.svg",
+        "assets/radar-light.svg",
+    ):
         asset_path = ROOT / asset
         if not asset_path.exists() or asset_path.stat().st_size == 0:
             errors.append(f"Required README visual asset missing or empty: {asset}")

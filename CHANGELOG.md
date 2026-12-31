@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-31
+
+### Added
+
+- **Ephemeral Loopback Proxy Runner (`agent-gate run --proxy [--upstream U] -- <agent>`, #17):**
+  - Spawns a non-blocking loopback reverse proxy on an OS-assigned ephemeral port (`127.0.0.1:0`), injects `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `DEEPSEEK_BASE_URL`, `GEMINI_BASE_URL`, `GEMINI_API_BASE`, `OLLAMA_HOST`, and `AGENT_GATE_PROXY_URL` into the child process, enforces outbound secret DLP (`HTTP 403`/`415`) and token tracking, fails closed on missing policy, and releases the socket immediately on exit (`0 MB` idle RAM).
+- **Idempotent Self-Healing (`agent-gate doctor --fix`, #18):**
+  - Upgrades outdated IDE hook matchers (adding Claude `WebFetch` and `PostToolUse`), repairs broken `agent-gate` binary paths, wraps newly added stdio MCP servers with `.agent-gate.bak` backups, refuses to mutate OS-locked configs, and warns on stale pre-v1.4 policy packs without overwriting user YAML.
+- **Lock-Safe Quick-Allow (`agent-gate allow` and TUI `A` shortcut, #19):**
+  - Prepends a narrow `allow` rule to the top of `rules:` (first-match override) while preserving YAML comments, validating regex and compiled policy before atomic rename, and refusing OS-locked policies.
+- **Zed JSONC & Codex CLI TOML Support in `mcp-wrap` (#20):**
+  - Zero-dependency JSONC (`context_servers`, stripping `//`, `/* ... */`, and trailing commas) and Codex CLI TOML (`[mcp_servers.*]`) auto-discovery, wrapping, `.agent-gate.bak` backup, and `--undo` roundtrip.
+- **Dark/Light 8-Axis Performance Radar (`assets/radar-dark.svg`, `assets/radar-light.svg`):**
+  - Adaptive `<picture>` performance and capability comparison chart embedded in `README.md`.
+
+### Changed
+
+- **Dependencies & CI Maintenance (PR #13, PR #14):**
+  - Upgraded `tree-sitter` to `0.27.3` (`--features ast`) and updated all 5 pinned GitHub Actions SHAs (`checkout v7.0.1`, `gitleaks v3.0.0`, `upload-artifact v7.0.2`, `download-artifact v8.0.2`, `attest-build-provenance v4.2.2`).
+
 ## [1.4.1] - 2026-12-31
 
 ### Fixed

@@ -29,10 +29,31 @@ const ACTIONABLE_KEYS: &[&str] = &[
     "path",
     "target_path",
     "target_file",
+    "destination",
+    "dest",
+    "notebook_path",
     "url",
     "uri",
     "href",
+];
+
+/// Keys carrying file content or diff text for Write/Edit tools; never evaluated as shell commands.
+pub(crate) const FILE_CONTENT_KEYS: &[&str] = &[
     "content",
+    "contents",
+    "new_string",
+    "old_string",
+    "new_str",
+    "old_str",
+    "new_source",
+    "old_source",
+    "replacement",
+    "replacementcontent",
+    "targetcontent",
+    "patch",
+    "diff",
+    "text",
+    "body",
 ];
 
 /// Container objects whose string leaves should also be inspected when `auto_extract` is on.
@@ -73,6 +94,8 @@ pub fn extract_tool_name(payload: &Value) -> Option<String> {
 /// walks known actionable keys and input containers so unknown providers never fail open.
 pub fn extract_targets(payload: &Value, config: &Config) -> Vec<String> {
     let mut out = Vec::new();
+    let tool_name = extract_tool_name(payload);
+    let skip_content = crate::policy::is_write_tool_name(tool_name.as_deref());
     if let Some(cmd) = extract_dot_path(payload, &config.command_path) {
         push_unique(&mut out, cmd);
     }
@@ -82,7 +105,7 @@ pub fn extract_targets(payload: &Value, config: &Config) -> Vec<String> {
         }
     }
     if config.auto_extract {
-        walk_actionable(payload, 0, false, &mut out);
+        walk_actionable(payload, 0, false, skip_content, &mut out);
     }
     out
 }
@@ -106,7 +129,13 @@ pub fn extract_dot_path(payload: &Value, path: &str) -> Option<String> {
     }
 }
 
-fn walk_actionable(value: &Value, depth: usize, inside_input: bool, out: &mut Vec<String>) {
+fn walk_actionable(
+    value: &Value,
+    depth: usize,
+    inside_input: bool,
+    skip_content: bool,
+    out: &mut Vec<String>,
+) {
     if depth > MAX_EXTRACT_DEPTH || out.len() >= MAX_EXTRACT_VALUES {
         return;
     }
@@ -117,6 +146,9 @@ fn walk_actionable(value: &Value, depth: usize, inside_input: bool, out: &mut Ve
                     break;
                 }
                 let key_lower = key.to_ascii_lowercase();
+                if skip_content && FILE_CONTENT_KEYS.contains(&key_lower.as_str()) {
+                    continue;
+                }
                 let is_actionable = ACTIONABLE_KEYS.contains(&key_lower.as_str());
                 let is_container = INPUT_CONTAINERS.contains(&key_lower.as_str());
                 match val {
@@ -128,6 +160,7 @@ fn walk_actionable(value: &Value, depth: usize, inside_input: bool, out: &mut Ve
                             val,
                             depth + 1,
                             inside_input || is_container || is_actionable,
+                            skip_content,
                             out,
                         );
                     }
@@ -143,7 +176,7 @@ fn walk_actionable(value: &Value, depth: usize, inside_input: bool, out: &mut Ve
                 match item {
                     Value::String(s) if !s.trim().is_empty() => push_unique(out, s.clone()),
                     Value::Object(_) | Value::Array(_) => {
-                        walk_actionable(item, depth + 1, true, out);
+                        walk_actionable(item, depth + 1, true, skip_content, out);
                     }
                     _ => {}
                 }

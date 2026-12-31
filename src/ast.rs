@@ -1,36 +1,167 @@
-//! Optional shell AST expansion (`--features ast`).
+//! Shell command normalization and optional AST expansion (`--features ast`).
 //!
-//! Default builds return no extra candidates so the binary stays dependency-free.
+//! All builds normalize parsed `rm` and `git` arguments so flag permutations
+//! (`rm -fr /`, `rm -r -f /`, `rm --recursive --force /`, `rm -rf $HOME`) and
+//! global git flags (`git -C <dir> push`) match policy rules reliably.
 //! With the `ast` feature, commands hidden inside pipelines, command/process
-//! substitution, wrapper prefixes (`sudo`, `env`, `command`), `sh|bash|... -c`
-//! (with arbitrary paths/flags), and `eval` are extracted so policy rules see them.
+//! substitution, heredocs fed to shells, wrapper prefixes (`sudo`, `env`,
+//! `command`, `timeout`, `nice`, `stdbuf`, `xargs`), `sh|bash|... -c`, and
+//! `eval` are also extracted via `tree-sitter-bash`.
 
 #[cfg(feature = "ast")]
 const MAX_DEPTH: usize = 32;
 
-/// Return the sub-commands a shell would run, excluding `command` itself.
+#[cfg(feature = "ast")]
+const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
+
+/// Return normalized sub-commands a shell would run, excluding `command` itself.
 pub fn expand(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
     #[cfg(feature = "ast")]
     {
-        let mut out = Vec::new();
         collect(command, 0, &mut out);
-
-        let original = command.trim();
-        let mut deduped: Vec<String> = Vec::new();
-        for candidate in out {
-            let candidate = candidate.trim().to_string();
-            if candidate.is_empty() || candidate == original || deduped.contains(&candidate) {
-                continue;
-            }
-            deduped.push(candidate);
-        }
-        deduped
     }
     #[cfg(not(feature = "ast"))]
     {
-        let _ = command;
-        Vec::new()
+        collect_fallback(command, &mut out);
     }
+
+    let original = command.trim();
+    let mut deduped: Vec<String> = Vec::new();
+    for candidate in out {
+        let candidate = candidate.trim().to_string();
+        if candidate.is_empty() || candidate == original || deduped.contains(&candidate) {
+            continue;
+        }
+        deduped.push(candidate);
+    }
+    deduped
+}
+
+#[cfg(not(feature = "ast"))]
+fn collect_fallback(source: &str, out: &mut Vec<String>) {
+    for segment in split_shell_segments(source) {
+        let tokens = tokenize_shell_words(&segment);
+        if tokens.is_empty() {
+            continue;
+        }
+        let unwrapped = unwrap_prefixes(&tokens);
+        if unwrapped.len() < tokens.len() && !unwrapped.is_empty() {
+            out.push(unwrapped.join(" "));
+        }
+        if let Some((first, rest)) = unwrapped.split_first() {
+            if first.contains('/') {
+                let base = basename(first);
+                if !base.is_empty() {
+                    let normalized = if rest.is_empty() {
+                        base.to_string()
+                    } else {
+                        format!("{base} {}", rest.join(" "))
+                    };
+                    out.push(normalized);
+                }
+            }
+        }
+        normalize_semantic_command(unwrapped, out);
+    }
+}
+
+/// Split a shell string into top-level command segments outside quotes (`;`, `|`, `&&`, `||`, `\n`).
+#[cfg(not(feature = "ast"))]
+fn split_shell_segments(source: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut cur = String::new();
+    let mut chars = source.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && !in_single {
+            cur.push(ch);
+            if let Some(next) = chars.next() {
+                cur.push(next);
+            }
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            cur.push(ch);
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+            cur.push(ch);
+            continue;
+        }
+        if !in_single && !in_double && matches!(ch, ';' | '|' | '&' | '\n') {
+            if matches!(ch, '|' | '&') && chars.peek() == Some(&ch) {
+                chars.next();
+            }
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                segments.push(trimmed.to_string());
+            }
+            cur.clear();
+            continue;
+        }
+        cur.push(ch);
+    }
+    let trimmed = cur.trim();
+    if !trimmed.is_empty() {
+        segments.push(trimmed.to_string());
+    }
+    segments
+}
+
+/// Minimal POSIX-style word splitter for default (non-`ast`) builds.
+#[cfg(not(feature = "ast"))]
+fn tokenize_shell_words(segment: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut chars = segment.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && !in_single {
+            cur.push(ch);
+            if let Some(next) = chars.next() {
+                cur.push(next);
+            }
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            cur.push(ch);
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+            cur.push(ch);
+            continue;
+        }
+        if !in_single && !in_double && ch.is_whitespace() {
+            if !cur.is_empty() {
+                words.push(unquote_token(&cur));
+                cur.clear();
+            }
+            continue;
+        }
+        cur.push(ch);
+    }
+    if !cur.is_empty() {
+        words.push(unquote_token(&cur));
+    }
+    // Strip leading `VAR=val` assignments so `FOO=1 rm -fr /` still normalizes `rm`.
+    let start = words
+        .iter()
+        .position(|w| {
+            let Some((k, _)) = w.split_once('=') else {
+                return true;
+            };
+            k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+        .unwrap_or(words.len());
+    words.drain(..start);
+    words
 }
 
 #[cfg(feature = "ast")]
@@ -55,6 +186,9 @@ fn collect(source: &str, depth: usize, out: &mut Vec<String>) {
 fn visit(node: tree_sitter::Node<'_>, source: &str, depth: usize, out: &mut Vec<String>) {
     if depth > MAX_DEPTH {
         return;
+    }
+    if node.kind() == "redirected_statement" {
+        extract_shell_heredoc(node, source, depth, out);
     }
     if node.kind() == "command" {
         let text = node_text(node, source).trim().to_string();
@@ -92,6 +226,7 @@ fn visit(node: tree_sitter::Node<'_>, source: &str, depth: usize, out: &mut Vec<
                     }
                 }
             }
+            normalize_semantic_command(unwrapped, out);
             if let Some(inner) = nested_script(unwrapped) {
                 collect(&inner, depth + 1, out);
             }
@@ -176,7 +311,6 @@ fn extract_env_split_string(tokens: &[String]) -> Option<String> {
 
 /// Strip transparent launcher prefixes (`env`, `sudo`, `command`, `exec`, `nohup`, `time`,
 /// `timeout`, `nice`, `stdbuf`, `builtin`, `xargs`).
-#[cfg(feature = "ast")]
 fn unwrap_prefixes(mut tokens: &[String]) -> &[String] {
     while let Some((first, rest)) = tokens.split_first() {
         let base = basename(first);
@@ -332,7 +466,6 @@ fn nested_script(tokens: &[String]) -> Option<String> {
         return Some(args.join(" "));
     }
 
-    const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
     if !SHELLS.contains(&base) {
         return None;
     }
@@ -370,12 +503,195 @@ fn nested_script(tokens: &[String]) -> Option<String> {
     None
 }
 
+/// Inspect heredoc bodies fed directly into a shell (`bash <<'EOF'\n...\nEOF`).
 #[cfg(feature = "ast")]
+fn extract_shell_heredoc(
+    node: tree_sitter::Node<'_>,
+    source: &str,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    let mut is_shell_cmd = false;
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "command" {
+            let tokens = command_tokens(child, source);
+            let unwrapped = unwrap_prefixes(&tokens);
+            if let Some(first) = unwrapped.first() {
+                if SHELLS.contains(&basename(first)) {
+                    is_shell_cmd = true;
+                }
+            }
+        }
+    }
+    if !is_shell_cmd {
+        return;
+    }
+    let mut cursor2 = node.walk();
+    for child in node.named_children(&mut cursor2) {
+        if child.kind() == "heredoc_redirect" {
+            let mut hcursor = child.walk();
+            for hchild in child.named_children(&mut hcursor) {
+                if hchild.kind() == "heredoc_body" {
+                    let body = node_text(hchild, source).trim();
+                    if !body.is_empty() {
+                        collect(body, depth + 1, out);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Normalize parsed arguments for high-risk commands (`rm`, `git`) so flag ordering,
+/// split/long flags, and global options cannot bypass regex policy rules.
+fn normalize_semantic_command(tokens: &[String], out: &mut Vec<String>) {
+    let Some((first, args)) = tokens.split_first() else {
+        return;
+    };
+    match basename(first) {
+        "rm" => normalize_rm_command(args, out),
+        "git" => normalize_git_command(args, out),
+        _ => {}
+    }
+}
+
+fn normalize_rm_command(args: &[String], out: &mut Vec<String>) {
+    let mut has_recursive = false;
+    let mut has_force = false;
+    let mut after_double_dash = false;
+    let mut targets: Vec<&str> = Vec::new();
+
+    for arg in args {
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if arg == "--recursive" {
+                has_recursive = true;
+                continue;
+            }
+            if arg == "--force" {
+                has_force = true;
+                continue;
+            }
+            if arg.starts_with("--") {
+                continue;
+            }
+            if arg.starts_with('-') && arg.len() > 1 {
+                if arg[1..].bytes().any(|b| b == b'r' || b == b'R') {
+                    has_recursive = true;
+                }
+                if arg[1..].bytes().any(|b| b == b'f') {
+                    has_force = true;
+                }
+                continue;
+            }
+        }
+        if !arg.is_empty() {
+            targets.push(arg.as_str());
+        }
+    }
+
+    if !(has_recursive && has_force) || targets.is_empty() {
+        return;
+    }
+
+    for target in targets {
+        out.push(format!("rm -rf {target}"));
+        if is_home_rm_target(target) {
+            out.push("rm -rf ~".to_string());
+        } else if is_broad_root_rm_target(target) {
+            out.push("rm -rf /".to_string());
+        }
+    }
+}
+
+fn is_home_rm_target(target: &str) -> bool {
+    let clean = target.trim_end_matches('/').trim_end_matches("/*");
+    matches!(clean, "~" | "$HOME" | "${HOME}" | "$home" | "${home}")
+        || target.starts_with("~/") && target.trim_start_matches("~/").trim_matches('/') == "*"
+        || target.starts_with("$HOME/")
+            && target.trim_start_matches("$HOME/").trim_matches('/') == "*"
+        || target.starts_with("${HOME}/")
+            && target.trim_start_matches("${HOME}/").trim_matches('/') == "*"
+}
+
+fn is_broad_root_rm_target(target: &str) -> bool {
+    if matches!(
+        target,
+        "/" | "/*" | "/." | "/.." | "*" | "." | "./" | ".." | "../"
+    ) {
+        return true;
+    }
+    // Strip trailing `/*` or `/` to catch `/etc`, `/etc/`, `/etc/*`, `/Users/`, etc.
+    // while keeping narrow paths like `/tmp/build` or `/var/folders/foo` allowed.
+    let without_glob = target.strip_suffix("/*").unwrap_or(target);
+    let clean = without_glob.trim_end_matches('/');
+    if clean.is_empty() {
+        return true;
+    }
+    matches!(
+        clean,
+        "/etc"
+            | "/usr"
+            | "/var"
+            | "/bin"
+            | "/sbin"
+            | "/lib"
+            | "/lib64"
+            | "/boot"
+            | "/dev"
+            | "/proc"
+            | "/sys"
+            | "/root"
+            | "/home"
+            | "/Users"
+            | "/System"
+            | "/Library"
+            | "/Applications"
+            | "/opt"
+    )
+}
+
+fn normalize_git_command(args: &[String], out: &mut Vec<String>) {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            i += 1;
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "-C" | "-c"
+                | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--super-prefix"
+                | "--exec-path"
+                | "--config-env"
+                | "--list-cmds"
+        ) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if i > 0 && i < args.len() {
+        out.push(format!("git {}", args[i..].join(" ")));
+    }
+}
+
 fn basename(cmd: &str) -> &str {
     cmd.rsplit('/').next().unwrap_or(cmd)
 }
 
-#[cfg(feature = "ast")]
 fn unquote_token(value: &str) -> String {
     // Decode concatenated POSIX quotes (`r'm'`, `"r"m`, `$'r\x6d'`) so quote-splitting obfuscation
     // cannot hide commands from policy rules.
@@ -584,5 +900,73 @@ mod tests {
                 "failed to expand obfuscation '{case}' -> {found:?}"
             );
         }
+    }
+
+    #[test]
+    fn extracts_shell_heredoc_bodies() {
+        let found = expanded("bash <<'EOF'\nrm -rf /\nEOF");
+        assert!(
+            found.iter().any(|c| c == "rm -rf /"),
+            "heredoc body must be expanded: {found:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod semantic_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_rm_flag_permutations_and_home_targets() {
+        for case in [
+            "rm -fr /",
+            "rm -r -f /",
+            "rm -f -r /",
+            "rm --recursive --force /",
+            "rm --force --recursive /",
+            "rm -rf -- /",
+            "rm -rf /etc",
+        ] {
+            let found = expand(case);
+            assert!(
+                found.iter().any(|c| c == "rm -rf /"),
+                "expected canonical `rm -rf /` for '{case}', got: {found:?}"
+            );
+        }
+
+        for case in ["rm -rf $HOME", "rm -rf ${HOME}", r#"rm -rf "$HOME""#] {
+            let found = expand(case);
+            assert!(
+                found.iter().any(|c| c == "rm -rf ~"),
+                "expected canonical `rm -rf ~` for '{case}', got: {found:?}"
+            );
+        }
+
+        // Safe relative paths must NOT be elevated to `rm -rf /` or `rm -rf ~`.
+        for safe in [
+            "rm file.txt",
+            "rm -rf ./build",
+            "rm --recursive --force ./dist",
+        ] {
+            let found = expand(safe);
+            assert!(
+                !found.iter().any(|c| c == "rm -rf /" || c == "rm -rf ~"),
+                "safe command '{safe}' falsely normalized: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalizes_git_global_flags_before_subcommand() {
+        let found = expand("git -C /tmp/repo -c user.name=bot push --force origin main");
+        assert!(
+            found.iter().any(|c| c == "git push --force origin main"),
+            "got: {found:?}"
+        );
+        let found_dir = expand("git --git-dir=/tmp/r/.git reset --hard");
+        assert!(
+            found_dir.iter().any(|c| c == "git reset --hard"),
+            "got: {found_dir:?}"
+        );
     }
 }

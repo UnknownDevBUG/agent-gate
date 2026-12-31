@@ -65,6 +65,7 @@ jobs:
     permissions:
       contents: read
       checks: write
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: rustsec/audit-check@v2

@@ -21,13 +21,13 @@ curl -LsSf https://raw.githubusercontent.com/UnknownDevBUG/agent-gate/main/insta
 ```sh
 # Verify checksum and GitHub build provenance before installing
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v0.5.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v1.4.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v0.5.0-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v1.4.0-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
-**From source** (Rust 1.75+):
+**From source** (Rust 1.89+):
 
 ```sh
 cargo install --path . --locked                  # minimal build, no C toolchain
@@ -72,6 +72,7 @@ extra_paths:                      # optional fallbacks when command_path is abse
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30                    # 0 disables pruning
+  fail_closed: false              # optional: set true to block if audit log cannot be written
 
 approval:                         # optional; without this, `ask` fails closed
   timeout_secs: 60
@@ -121,7 +122,7 @@ rules:
 | `agent-gate shell <args...>` | Shim invoked via wrapped `SHELL` |
 | `agent-gate tui` | Interactive audit viewer |
 
-### TUI shortcuts (`htop`-style live monitor)
+### TUI shortcuts (Live Monitor)
 
 - `j` / `k` or `Up` / `Down` — move selection (`PgUp`/`PgDn`, `g`/`G` jump top/bottom)
 - `f` — cycle action filter (`all` -> `block` -> `ask` -> `warn` -> `allow`)
@@ -228,11 +229,20 @@ and every extracted sub-command:
 
 - Pipeline stages (`curl ... | sh`)
 - Command and process substitutions (`$(...)`, `<(...)`)
-- Nested shells with paths and flags (`/bin/bash -x -c '...'`, `bash -lc '...'`, `bash -c $'...'`)
-- Transparent launcher prefixes (`sudo`, `env`, `command`, `exec`, `nohup`, `time`)
-- `eval` payloads
+- Shell heredocs (`bash <<'EOF' ... EOF`, `sh <<EOF ... EOF`)
+- Nested shells with paths and flags (`/bin/bash -x -c '...'`, `bash -lc '...'`, `sh -c -- '...'`, `bash -c $'...'`)
+- Transparent launcher prefixes (`sudo`, `env`, `env -S`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `stdbuf`, `builtin`, `xargs`)
+- Quote/hex obfuscation (`r'm' -fr /`, `$'r\x6d' -rf /`) and `eval` payloads
 
-Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
+In **all builds** (with or without `--features ast`), `agent-gate` also normalizes parsed `rm`
+and `git` arguments so flag permutations (`rm -fr /`, `rm -r -f /`, `rm --recursive --force /`,
+`rm -rf $HOME`) and global git flags (`git -C <dir> push`) match policy rules reliably while
+safe commands (`rm file.txt`, `rm -rf ./build`, `git -C <dir> status`) pass. For file-mutating
+tools (`Write`, `Edit`, `write_file`, `edit_file`), file body contents are excluded from shell
+rule matching so documentation or tests mentioning `rm -rf /` do not false-positive.
+
+Inspect what AST and argument normalization extract on any command with `agent-gate eval "<command>"`,
+and verify the public bypass/false-positive corpus with `cargo test --test corpus`.
 
 ## 9. Audit log, SHA-256 hash chain, and privacy
 
@@ -245,7 +255,7 @@ Inspect what AST extracts on any command with `agent-gate eval "<command>"`.
 - Both `audit` and `traffic` logs are pruned atomically by age (`max_days`) and size cap
   (`max_mb`, keeping newest entries).
 
-## 10. Hardening, OS Sandbox, Token Monitor, and Health Audit (`v0.6`–`v0.8`)
+## 10. Hardening, OS Sandbox, Token Monitor, and Health Audit (`v1.0`–`v1.4`)
 
 - **Policy Schema v1 (`version: 1`):** v1.x guarantees backward compatibility for all `version: 1`
   and legacy v0.x policies (omitted `version`). Unknown future versions fail closed; `agent-gate check`

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Added
+
+- **Semantic Argument Normalization for `rm` and `git` (`src/ast.rs`):**
+  - Parses and normalizes `rm` flag permutations (`rm -fr /`, `rm -r -f /`, `rm -f -r /`, `rm -Rf /`, `rm --recursive --force /`, `rm -rf -- /`, `rm -rf $HOME`, `rm -rf ${HOME}`, `rm -rf /etc`) and `git` global options (`git -C <dir> push`, `git -c k=v push --force`, `git --git-dir=... reset --hard`) across both default and `--features ast` builds without breaking safe commands like `rm file.txt` or `rm -rf ./build` (fixes #15, #16 — credit `@trixelchannel-web`).
+- **Heredoc-to-Shell AST Extraction (`src/ast.rs`):**
+  - Extracts and evaluates heredoc bodies piped into shells (`bash <<'EOF' ... EOF`, `sh <<EOF ... EOF`) under `--features ast`.
+- **Public Reproducible Bypass & False-Positive Test Corpus (`tests/corpus.rs`):**
+  - Added table-driven CI corpus verifying 0 misses and 0 false positives across `default` and `strict` packs, `Write`/`Edit` content isolation, and `audit.fail_closed` (credit `@trixelchannel-web`, #15).
+- **Public Threat Model (`SECURITY.md`):**
+  - Published explicit trust boundaries, per-layer protections, non-goals/limits, and reproducible corpus commands in `SECURITY.md`.
+- **Opt-In Audit Fail-Closed (`audit.fail_closed` in `src/config.rs`, `src/main.rs`, `src/shell.rs`, `src/mcp.rs`):**
+  - Added `audit.fail_closed: bool` (default `false`) to block tool execution in `enforce` mode (`rule: audit-fail-closed`) if `audit.jsonl` cannot be written, plus `extends:` downgrade lint warning.
+- **Claude Code `WebFetch` Pre-Tool Coverage (`src/connectors.rs`):**
+  - Expanded Claude Code `PreToolUse` hook matcher from `Bash|Read|Write|Edit` to `Bash|Read|Write|Edit|WebFetch`.
+
+### Fixed
+
+- **Reduced False Positives on `Write`/`Edit` File Content (`src/protocol.rs`, `src/mcp.rs`):**
+  - Excluded file body keys (`content`, `new_string`, `old_string`, `patch`, `diff`, etc.) when extracting evaluation targets for file-mutating tools (`Write`, `Edit`, `write_file`, `edit_file`) so writing documentation or tests mentioning `rm -rf /` is not falsely blocked, while path rules (`.env`, `self_protect`, `workspace_only`, persistence paths) remain enforced.
+- **Hardened `default` Pack Secret Paths (`agent-gate.example.yaml`) & Inline Script Rules (`src/packs.rs`):**
+  - Added `.env` read/write/edit/shell protection (allowing `.env.example`/`.sample`/`.template`) and `id_ed25519`/`id_ecdsa`/`id_dsa`/`/etc/shadow`/`.kube/config`/`.gnupg/` to the `default` pack, and expanded `strict` `ask-script-exfil` to catch `subprocess`/`os.system`/`shutil.rmtree`/`child_process`/`execSync`.
+- **Scheduled CI Reliability (`.github/workflows/ci.yml`, `.gitleaks.toml`):**
+  - Added `issues: write` to the `audit` job permissions for weekly scheduled RustSec runs and allowlisted historical synthetic test commit `fbdd812` in `.gitleaks.toml`.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

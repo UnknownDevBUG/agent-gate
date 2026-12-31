@@ -43,12 +43,54 @@ If you discover a security issue in `agent-gate`:
 
 ### Out-of-scope (known architectural limits)
 
-As documented in [README.md](README.md), `agent-gate` is defense-in-depth and not a kernel
-sandbox. The following are known limits rather than vulnerabilities:
+`agent-gate` is defense-in-depth, not a single omnipotent security boundary. The following are
+documented architectural limits rather than vulnerabilities:
 
-- Agents that bypass hooks or invoke `/bin/sh` directly instead of `$SHELL`
-- Runtime `$VAR` expansion, `python -c`, or PowerShell obfuscation not parsed by bash AST
-- Local users or processes that already have write access to `agent-gate.yaml`
+- Agents that bypass hooks or invoke `/bin/sh` directly instead of `$SHELL` (mitigate by wrapping
+  the agent inside `agent-gate sandbox`)
+- Arbitrary runtime `$VAR` indirection or full-language AST analysis of Python/Node/Ruby/PowerShell
+  scripts beyond heuristic patterns (mitigate with `agent-gate sandbox` + `agent-gate proxy` DLP)
+- Local users or processes that already have write permissions to an unlocked `agent-gate.yaml`
+  or `audit.jsonl` (mitigate with `agent-gate lock --all`)
+- Full deletion and regeneration of `audit.jsonl` from `genesis` by a process with host filesystem
+  write access (local hash-chain verification proves tampering, deletion, reordering, and head
+  truncation of an existing log, not external immutability)
+- OS kernel sandboxing on Windows (`agent-gate sandbox` enforces macOS `sandbox-exec` and Linux
+  `bwrap`, and fails closed with an explicit unsupported error on Windows)
+
+## Public threat model
+
+### Trust boundaries
+
+- **Untrusted:** AI model output, tool arguments, hook JSON payloads, MCP server `tools/list`
+  descriptions and tool responses, untrusted repositories (`scan-repo`), installed skills
+  (`scan-installed`), and shell scripts executed by agents.
+- **Trusted:** The user's policy file (`agent-gate.yaml`, optionally OS-locked via
+  `agent-gate lock`), environment secrets (`TELEGRAM_BOT_TOKEN`, `AGENT_GATE_WEBHOOK_URL`), and
+  the host OS kernel enforcing `sandbox-exec` / `bwrap`.
+
+### What `agent-gate` protects against
+
+| Layer | Threats mitigated |
+| --- | --- |
+| **Central Policy Engine + Argument Normalization** | Destructive shell commands (including flag permutations such as `rm -fr /`, `rm -r -f /`, `rm --recursive --force /`, `rm -rf $HOME`), git global-flag bypasses (`git -C <dir> push`), secret file access (`.env`, SSH/cloud keys), persistence edits, and runaway loops (`circuit_breaker`). |
+| **Shell AST Expansion (`--features ast`) & Shell Shim** | Pipelines, command substitution, `sh -c --`, `env -S`, launcher wrappers (`sudo`, `timeout`, `nice`, `stdbuf`, `xargs`), quote/hex obfuscation (`r'm'`, `$'r\x6d'`), shell heredocs (`bash <<'EOF'`), `$SHELL <script.sh>`, piped `$SHELL -s`, and `BASH_ENV`/`ENV` startup injection. |
+| **Workspace Jail & Self-Protection** | Agent attempts to modify policy/hooks/audit logs (`self_protect`) or write/edit outside the workspace via path traversal or symlinks (`workspace_only`, CVE-2026-25724 class), enforced uniformly across Hooks and MCP. |
+| **MCP Stdio Proxy (`mcp-proxy`)** | Malicious `tools/call` requests, JSON-RPC 2.0 batch smuggling (both client→server and server→client), malformed/oversized frames, `tools/list` prompt-injection and rug-pull definition drift. |
+| **OS Kernel Sandbox (`sandbox`)** | Direct filesystem reads of `~/.ssh`, `~/.aws`, workspace `.env`/private keys (even from `python3`/`cargo test`), writes outside the workspace, and outbound internet egress (`--no-net`). |
+| **Local Reverse Proxy (`proxy`)** | Outbound API secret exfiltration (HTTP `403` DLP + HTTP `415` on compressed bodies), unauthorized upstream hosts (`allowed_hosts`), and silent background token burn. |
+| **Tamper-Evident Audit (`audit.jsonl`)** | Concurrent write corruption (OS kernel locking), mid-file tampering, line deletion/reordering, and head truncation (`audit-verify`), plus optional `audit.fail_closed: true` to block execution if logging fails. |
+| **Pre-Trust & Post-Tool Scanners** | Repository Settings-as-Code traps (`scan-repo`, CVE-2025-59536 class), poisoned skills (`scan-installed`), and indirect prompt injection / invisible Unicode smuggling in `PostToolUse` outputs. |
+
+### Reproducible verification
+
+The public bypass and false-positive test suite lives in `tests/corpus.rs` and `tests/redteam.rs`
+and runs on every push and pull request in CI:
+
+```sh
+cargo test --test corpus
+cargo test --features ast --test corpus --test redteam
+```
 
 ## Security controls & monitoring
 

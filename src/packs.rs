@@ -62,7 +62,7 @@ traffic:
 
 rules:
   - name: block-destructive-rm
-    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|\*|~)'
+    pattern: '(?i)\brm\s+-[a-z]*(r[a-z]*f|f[a-z]*r)[a-z]*\s+(/|\*|~|\$HOME|\$\{HOME\})'
     action: block
     reason: destructive recursive delete of a broad path
 
@@ -87,7 +87,7 @@ rules:
     reason: bulk recursive deletion via find or xargs
 
   - name: block-secret-paths
-    pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/credentials|id_rsa|id_ed25519|\.kube/config)'
+    pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/credentials|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.kube/config|\.gnupg/)'
     action: block
     reason: access to sensitive credentials or system files
 
@@ -140,9 +140,9 @@ rules:
     reason: destructive local git operation
 
   - name: ask-script-exfil
-    pattern: '(?i)\b(python3?|node|ruby|perl)\b[^\n]*\s-(c|e)\s[^\n]*(urllib|requests|http\.client|socket|fetch\(|net/http|\.env\b|\.ssh)'
+    pattern: '(?i)\b(python3?|node|ruby|perl)\b[^\n]*\s-(c|e)\s[^\n]*(urllib|requests|http\.client|socket|fetch\(|net/http|subprocess|os\.system|os\.popen|shutil\.rmtree|child_process|execSync|\.env\b|\.ssh)'
     action: ask
-    reason: inline script accessing network or credential files
+    reason: inline script accessing network, shell execution, destructive fs, or credential files
 
   - name: ask-git-push
     pattern: '(?i)\bgit\s+push\b'
@@ -198,7 +198,7 @@ audit:
 
 rules:
   - name: block-destructive-rm
-    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f'
+    pattern: '(?i)\brm\s+-[a-z]*(r[a-z]*f|f[a-z]*r)'
     action: block
     reason: recursive forced deletion is disabled in paranoid pack
 
@@ -213,7 +213,7 @@ rules:
     reason: dynamic or piped code execution
 
   - name: block-secret-paths
-    pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/|\.kube/|\.gnupg/|id_rsa|id_ed25519|(^|/)\.env(\.|$))'
+    pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/|\.kube/|\.gnupg/|id_rsa|id_ed25519|id_ecdsa|id_dsa|(^|/)\.env(\.|$))'
     action: block
     reason: access to credentials, keys, or env files
 

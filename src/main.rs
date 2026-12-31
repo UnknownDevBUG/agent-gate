@@ -560,7 +560,7 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
         .or_else(|| payload.get("sessionId"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let (req_id, evaluation) = evaluate_hook_request(
+    let (req_id, mut evaluation) = evaluate_hook_request(
         &config,
         &compiled,
         policy_path,
@@ -586,6 +586,13 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     };
     if let Err(err) = audit::append(&config.audit, &record) {
         eprintln!("agent-gate: warning: failed to write audit log: {err:#}");
+        if config.audit.fail_closed && evaluation.action != Action::Block {
+            evaluation = Evaluation {
+                action: Action::Block,
+                rule: Some("audit-fail-closed".to_string()),
+                reason: Some(format!("audit log unavailable (fail closed): {err}")),
+            };
+        }
     }
     alerts::notify(
         config.alerts.as_ref().and_then(|a| a.webhook.as_ref()),

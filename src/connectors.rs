@@ -65,7 +65,7 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             post_event: Some("PostToolUse".to_string()),
             post_matcher: Some("Read|WebFetch|Bash".to_string()),
             style: HookStyle::Nested,
-            matcher: Some("Bash|Read|Write|Edit".to_string()),
+            matcher: Some("Bash|Read|Write|Edit|WebFetch".to_string()),
             cursor_schema: false,
             windsurf_schema: false,
         },

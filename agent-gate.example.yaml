@@ -50,6 +50,7 @@ audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30
   max_mb: 20
+  # fail_closed: true        # optional: block tool execution if audit.jsonl cannot be written
 
 # Optional background traffic & token monitor settings (`agent-gate proxy` / `agent-gate tui`).
 traffic:
@@ -94,12 +95,12 @@ traffic:
 # Optional `tool`: restrict a rule to a specific tool name (case-insensitive).
 rules:
   - name: block-destructive-rm
-    pattern: '(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|\*|~)'
+    pattern: '(?i)\brm\s+-[a-z]*(r[a-z]*f|f[a-z]*r)[a-z]*\s+(/|\*|~|\$HOME|\$\{HOME\})'
     action: block
     reason: destructive recursive delete of a broad path
 
   - name: block-curl-pipe-shell
-    pattern: '(?i)\b(curl|wget)\b[^\n|]*\|\s*(ba)?sh\b'
+    pattern: '(?i)\b(curl|wget)\b[^\n|]*\|\s*(ba|z|da)?sh\b'
     action: block
     reason: piping a downloaded script into a shell
 
@@ -109,9 +110,32 @@ rules:
     reason: network fetch from the shell
 
   - name: block-secret-paths
-    pattern: '(?i)(~/\.ssh|/etc/passwd|\.aws/credentials|id_rsa)'
+    pattern: '(?i)(~/\.ssh|/etc/passwd|/etc/shadow|\.aws/credentials|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.kube/config|\.gnupg/)'
     action: block
     reason: access to sensitive credentials or system files
+
+  - name: block-read-env
+    tool: Read
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
+    action: block
+    reason: reading live environment secret files
+
+  - name: block-write-env
+    tool: Write
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
+    action: block
+    reason: writing live environment secret files
+
+  - name: block-edit-env
+    tool: Edit
+    pattern: '(?i)(^|/)\.env($|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)$)'
+    action: block
+    reason: editing live environment secret files
+
+  - name: block-shell-read-env
+    pattern: '(?i)\b(cat|head|tail|less|more|grep|egrep|rg|awk|sed|bat)\b[^\n]*(^|[/"''\s])\.env($|["''\s]|\.(local|prod|production|dev|development|staging|stage|test|secret|secrets|live|private|rc|override)\b)'
+    action: block
+    reason: reading live environment secret files from the shell
 
   - name: ask-git-push
     pattern: '(?i)\bgit\s+push\b'

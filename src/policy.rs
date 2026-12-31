@@ -645,6 +645,7 @@ mod tests {
             path: audit_path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         let cb = CircuitBreakerConfig {
             max_repeats: 3,

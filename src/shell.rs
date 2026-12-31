@@ -273,11 +273,18 @@ pub fn run_shell(policy_path: &Path, args: &[String]) -> Result<ExitCode> {
                 }
             }
         }
-        let evaluation = security::evaluate(&config, &compiled, policy_path, &req);
+        let mut evaluation = security::evaluate(&config, &compiled, policy_path, &req);
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let record = req.to_audit_record(&config, &evaluation, elapsed_ms);
         if let Err(err) = audit::append(&config.audit, &record) {
             eprintln!("agent-gate: warning: failed to write audit log: {err:#}");
+            if config.audit.fail_closed && evaluation.action != Action::Block {
+                evaluation = crate::policy::Evaluation {
+                    action: Action::Block,
+                    rule: Some("audit-fail-closed".to_string()),
+                    reason: Some(format!("audit log unavailable (fail closed): {err}")),
+                };
+            }
         }
         alerts::notify(
             config.alerts.as_ref().and_then(|a| a.webhook.as_ref()),

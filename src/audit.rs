@@ -719,6 +719,7 @@ mod tests {
             path: path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         for (i, cmd) in ["ls -la", "rm -rf /", "git status"].iter().enumerate() {
             append(
@@ -765,6 +766,7 @@ mod tests {
             path: path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         let now = now_unix();
         for (i, age_days) in [40u64, 40, 0, 0].iter().enumerate() {
@@ -822,6 +824,7 @@ mod tests {
             path: path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         let res = append_with_lock_timeout(
             &cfg,
@@ -862,6 +865,7 @@ mod tests {
             path: path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         let handles: Vec<_> = (0..6)
             .map(|tid| {
@@ -905,6 +909,7 @@ mod tests {
             path: path.clone(),
             max_days: 30,
             max_mb: 20,
+            fail_closed: false,
         };
         // Write > 16 KiB of chained entries so `read_last_nonempty_line` exercises `SeekFrom::Start`.
         let pad = "x".repeat(400);

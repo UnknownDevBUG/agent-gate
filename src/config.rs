@@ -106,6 +106,9 @@ pub struct AuditConfig {
     /// Maximum audit file size in MiB before oldest lines are dropped (`0` disables size cap).
     #[serde(default = "default_max_mb")]
     pub max_mb: u32,
+    /// When true, block tool execution in `enforce` mode if the audit log cannot be written.
+    #[serde(default)]
+    pub fail_closed: bool,
 }
 
 fn default_audit_path() -> PathBuf {
@@ -126,6 +129,7 @@ impl Default for AuditConfig {
             path: default_audit_path(),
             max_days: default_max_days(),
             max_mb: default_max_mb(),
+            fail_closed: false,
         }
     }
 }
@@ -593,6 +597,12 @@ pub fn lint_schema(path: &Path) -> Result<Vec<String>> {
             {
                 warnings.push(format!(
                     "policy extends '{}' but disables `circuit_breaker`",
+                    base_path.display()
+                ));
+            }
+            if parent.audit.fail_closed && !effective.audit.fail_closed {
+                warnings.push(format!(
+                    "policy extends '{}' but disables `audit.fail_closed`",
                     base_path.display()
                 ));
             }

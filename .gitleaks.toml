@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic Authorization Bearer test strings in historical commit fbdd812 (already refactored in HEAD)"
+commits = [
+  "fbdd812c5bec782fee7b83186687b5140761b50b",
+]

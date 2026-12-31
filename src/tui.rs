@@ -410,6 +410,44 @@ impl AppState {
             }
         }
     }
+
+    fn quick_allow_selected(&mut self) {
+        self.policy_locked = lock::is_locked(&self.policy_path);
+        if self.policy_locked {
+            self.status_msg = Some(
+                "Cannot quick-allow: policy is OS-locked. Run `agent-gate unlock`.".to_string(),
+            );
+            return;
+        }
+        let Some(entry) = self.visible().get(self.selected).copied().cloned() else {
+            self.status_msg = Some("No event selected for Quick-Allow.".to_string());
+            return;
+        };
+        let cmd = entry.command.trim();
+        if cmd.is_empty() || cmd == "-" {
+            self.status_msg = Some("Selected event has no command to allow.".to_string());
+            return;
+        }
+        let tool = (entry.tool != "-" && !entry.tool.trim().is_empty()).then_some(entry.tool);
+        let spec = config::AllowRuleSpec {
+            name: None,
+            tool,
+            pattern: config::exact_command_pattern(cmd),
+            reason: Some("added via TUI quick-allow".to_string()),
+        };
+        match config::prepend_allow_rule(&self.policy_path, &spec) {
+            Ok(rule_name) => {
+                self.meta.rules_count += 1;
+                self.status_msg = Some(format!(
+                    "Quick-Allow added '{rule_name}' to {}",
+                    self.policy_path.display()
+                ));
+            }
+            Err(err) => {
+                self.status_msg = Some(format!("Quick-Allow failed: {err:#}"));
+            }
+        }
+    }
 }
 
 fn cycle_u32(current: u32, steps: &[u32], forward: bool) -> u32 {
@@ -635,6 +673,7 @@ fn handle_guard_key(code: KeyCode, app: &mut AppState) {
             app.agent_idx = (app.agent_idx + 1) % (total_agents + 1);
             app.selected = 0;
         }
+        KeyCode::Char('A') => app.quick_allow_selected(),
         KeyCode::Char('/') => app.searching = true,
         KeyCode::Char('c') => {
             app.query.clear();
@@ -1084,12 +1123,21 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &AppState) {
                 .latency_ms
                 .map(|v| format!("{v}ms"))
                 .unwrap_or_else(|| "-".to_string());
+            let status_line = app
+                .status_msg
+                .as_deref()
+                .map(|m| format!("\nstatus: {m}"))
+                .unwrap_or_default();
             format!(
-                "agent: {} ({})  tool: {}  action: {} (mode={}, {ms})  rule: {}\nreason: {}\ncommand: {}",
+                "agent: {} ({})  tool: {}  action: {} (mode={}, {ms})  rule: {}\nreason: {}\ncommand: {}{status_line}",
                 e.agent, e.source, e.tool, e.action, e.mode, e.rule, e.reason, e.command
             )
         })
-        .unwrap_or_else(|| "no matching audit entries".to_string());
+        .unwrap_or_else(|| {
+            app.status_msg
+                .clone()
+                .unwrap_or_else(|| "no matching audit entries".to_string())
+        });
     let detail = Paragraph::new(detail_text)
         .wrap(Wrap { trim: false })
         .block(Block::default().borders(Borders::ALL).title(" detail "));
@@ -1103,6 +1151,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
             ("j/k", "Move"),
             ("f", "Action"),
             ("a", "Agent"),
+            ("A", "Allow"),
             ("/", "Search"),
             ("p", if app.paused { "Resume" } else { "Pause" }),
             ("r", "Reload"),

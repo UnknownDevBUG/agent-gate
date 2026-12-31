@@ -87,7 +87,7 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
 
-Shortcuts: `1`/`2`/`3`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens), `f` filter action, `a` filter agent, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
+Shortcuts: `1`/`2`/`3`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens), `f` filter action, `a` filter agent, `A` Quick-Allow selected event, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
 
 ## Resource Usage & Benchmarks
 
@@ -265,11 +265,12 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | --- | --- |
 | `setup [--pack P] [--mode M] [--agent A] [--mcp]` | auto-discover Claude/Cursor/Gemini/Windsurf (+ custom YAML connectors), write policy, attach hooks, and optionally wrap all MCP configs |
 | `unhook [--agent A]` | remove only `agent-gate` hook entries from agent configs |
-| `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover any JSON config containing `mcpServers` and wrap/unwrap stdio MCP servers with `mcp-proxy` |
+| `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover JSON (`mcpServers`/`servers`), Zed JSONC (`context_servers`), and Codex TOML (`config.toml`) configs and wrap/unwrap stdio MCP servers with `mcp-proxy` |
 | `lock [--all]` / `unlock [--all]` | lock/unlock `agent-gate.yaml` (and optionally hook configs) at the OS level (`chflags uchg` / `chmod 0444`) |
 | `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) with secret DLP (`403`/`415`), token limits (`429`), and redacted token telemetry |
 | `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |
 | `mode <observe\|enforce>` | switch active policy mode in place |
+| `allow (--command C \| --pattern P) [--tool T]` | prepend a narrow `allow` rule at the top of `agent-gate.yaml` atomically (refuses when OS-locked) |
 | `doctor [--fix] [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain; `--fix` repairs hooks/MCP idempotently (respecting OS locks) |
 | `report [--format text\|json\|csv] [--window 24h]` | export guard decisions and token usage summaries (redacted metadata only) |
 | `audit-verify [--file F]` | verify SHA-256 hash-chain integrity of `audit.jsonl` (detects edited, deleted, or reordered entries) |

@@ -97,6 +97,24 @@ enum Command {
         /// New mode: observe or enforce
         mode: String,
     },
+    /// Insert a narrow `allow` rule at the top of agent-gate.yaml (first-match override, lock-safe)
+    Allow {
+        /// Optional tool name scope (e.g. Bash, Write, Read)
+        #[arg(long)]
+        tool: Option<String>,
+        /// Regex pattern to allow (mutually exclusive with --command)
+        #[arg(long, conflicts_with = "command")]
+        pattern: Option<String>,
+        /// Exact literal command string to allow (auto-escaped into ^...$)
+        #[arg(long, conflicts_with = "pattern")]
+        command: Option<String>,
+        /// Optional rule name (auto-generated if omitted)
+        #[arg(long)]
+        name: Option<String>,
+        /// Optional reason recorded in the YAML rule
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Show policy, detected connectors, discovered MCP configs, channels, and audit summary
     Status,
     /// Run a machine-wide guardrail health audit (and optional Agent Bill of Materials with --bom)
@@ -353,6 +371,33 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Mode { mode } => {
             connectors::run_set_mode(&policy_path, &mode)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Allow {
+            tool,
+            pattern,
+            command,
+            name,
+            reason,
+        } => {
+            let pat = match (pattern, command) {
+                (Some(p), None) => p,
+                (None, Some(c)) => config::exact_command_pattern(&c),
+                _ => anyhow::bail!("provide either --pattern <REGEX> or --command <CMD>"),
+            };
+            let rule_name = config::prepend_allow_rule(
+                &policy_path,
+                &config::AllowRuleSpec {
+                    name,
+                    tool,
+                    pattern: pat,
+                    reason,
+                },
+            )?;
+            println!(
+                "agent-gate: added top-priority allow rule '{rule_name}' to {}",
+                policy_path.display()
+            );
             Ok(ExitCode::SUCCESS)
         }
         Command::Status => {

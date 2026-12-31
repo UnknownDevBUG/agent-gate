@@ -184,7 +184,7 @@ agent-gate tui
 1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
 2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
 3. **Live audit event stream:** Displays newest decisions first in UTC with agent, tool, action, matched rule, latency in milliseconds, and redacted command.
-4. **Detail pane and shortcuts:** Shows full details for the selected row. Press `f` to filter by action, `a` to filter by agent, `/` to search, `p` to pause, and `1`–`3` to switch tabs.
+4. **Detail pane and shortcuts:** Shows full details for the selected row. Press `f` to filter by action, `a` to filter by agent, `A` to Quick-Allow the selected command (respects OS lock), `/` to search, `p` to pause, and `1`–`3` to switch tabs.
 
 #### Tokens and background traffic tab (`[2] Tokens & Traffic`)
 

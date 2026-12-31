@@ -30,8 +30,8 @@ Every release keeps the same core constraints:
 | --- | --- | --- |
 | [#17](https://github.com/UnknownDevBUG/agent-gate/issues/17) | P0 | `agent-gate run --proxy -- <agent>`: ephemeral loopback proxy (`127.0.0.1:0`) with automatic `*_BASE_URL` injection and clean teardown on exit *(done on `main`)* |
 | [#18](https://github.com/UnknownDevBUG/agent-gate/issues/18) | P0 | `agent-gate doctor --fix`: idempotent upgrade of IDE hook matchers, automatic wrapping of newly added stdio MCP servers, and policy pack staleness checks *(done on `main`)* |
-| [#19](https://github.com/UnknownDevBUG/agent-gate/issues/19) | P1 | Quick-Allow (`agent-gate allow` and TUI action): insert narrow `allow` rules safely while respecting OS-locked policies |
-| [#20](https://github.com/UnknownDevBUG/agent-gate/issues/20) | P1 | Extended `mcp-wrap` discovery for Zed (`context_servers` JSONC) and Codex CLI (`config.toml`) |
+| [#19](https://github.com/UnknownDevBUG/agent-gate/issues/19) | P1 | Quick-Allow (`agent-gate allow` and TUI `A` action): insert narrow `allow` rules safely while respecting OS-locked policies *(done on `main`)* |
+| [#20](https://github.com/UnknownDevBUG/agent-gate/issues/20) | P1 | Extended `mcp-wrap` discovery for Zed (`context_servers` JSONC) and Codex CLI (`config.toml`) *(done on `main`)* |
 
 ### [v1.6.0](https://github.com/UnknownDevBUG/agent-gate/milestone/2): Formal Security Reporting and Memory Guard
 

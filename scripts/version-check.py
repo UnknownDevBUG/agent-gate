@@ -105,13 +105,27 @@ def main() -> int:
         if not asset_path.exists() or asset_path.stat().st_size == 0:
             errors.append(f"Required README visual asset missing or empty: {asset}")
 
+    # Internal docs drift guard (runs only in private checkout where docs/ exists).
+    internal_version_docs = (
+        "docs/product/README.md",
+        "docs/product/quality-attributes.md",
+        "docs/security/README.md",
+        "docs/security/threat-model.md",
+        "HANDOFF.md",
+    )
+    for rel in internal_version_docs:
+        doc_path = ROOT / rel
+        if doc_path.exists():
+            if f"v{ver}" not in doc_path.read_text(encoding="utf-8"):
+                errors.append(f"{rel} does not reference current release v{ver}")
+
     if errors:
         for e in errors:
             print(f"VERSION DRIFT: {e}", file=sys.stderr)
         return 1
 
     print(
-        f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md, README.md, ROADMAP.md + assets)."
+        f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md, README.md, ROADMAP.md, internal docs + assets)."
     )
     return 0
 

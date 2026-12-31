@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v1.6.0 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v1.6.1 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, AST heredoc expansion, Write content isolation (0 false positives), OS kernel sandbox, outbound proxy DLP (`403`/`415`), and hash-chained audit verification.*
@@ -81,9 +81,9 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v1.6.0 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v1.6.1 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v1.6.0 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v1.6.1 Live Monitor: Tokens & Traffic tab" width="100%" />
 </div>
 
 ### Formal Security Audit Reports
@@ -97,7 +97,7 @@ agent-gate report --pdf security-report.pdf
 ```
 
 <div align="center">
-  <img src="./assets/report-preview.png" alt="agent-gate v1.6.0 Formal A4 HTML Security Audit Report" width="90%" />
+  <img src="./assets/report-preview.png" alt="agent-gate v1.6.1 Formal A4 HTML Security Audit Report" width="90%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -116,7 +116,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `10.7 ms` | `12.7 ms` | `6.4 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | `~0.9%` CPU while open |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.4 MB`** | Single native binary (`v1.6.0`, includes `jsonc-parser` & `toml_edit`) |
+| **Release binary (`--features ast`)** | — | — | **`4.4 MB`** | Single native binary (`v1.6.1`, includes `jsonc-parser` & `toml_edit`) |
 
 *(The ~10–14 ms wall-clock time includes OS process spawn, YAML parse, regex compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
 

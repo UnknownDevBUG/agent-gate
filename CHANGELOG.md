@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-31
+
+### Changed
+
+- **Print-First Booktabs HTML Security Report (`src/report_html.rs`, #21):**
+  - Replaced dashboard-style card grids, gray page backdrop, bordered chart boxes, and pastel pill badges with a flat white print-first audit layout (Booktabs tables, typographic metric ledger, frameless monochrome OWASP SVG bars, clean word wrapping, and plain uppercase severity text).
+  - Updated `assets/report-preview.png` to match the released binary output.
+- **Automated Doc-Drift Guard (`scripts/version-check.py`):**
+  - Extended `version-check.py` to verify release version alignment across internal product, security, quality, and handoff docs in addition to public surfaces.
+
 ## [1.6.0] - 2026-12-31
 
 ### Added

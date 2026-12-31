@@ -125,8 +125,14 @@ pub fn check_self_protect(
 
     let is_write_tool = is_write_tool_name(tool_name);
 
-    let policy_str = policy_path.to_string_lossy().to_ascii_lowercase();
-    let audit_str = audit_path.to_string_lossy().to_ascii_lowercase();
+    let policy_str = policy_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let audit_str = audit_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
     let mut protected = vec![
         "agent-gate.yaml".to_string(),
         "agent-gate/audit.jsonl".to_string(),
@@ -152,7 +158,7 @@ pub fn check_self_protect(
                 reason: Some("attempt to disable agent-gate guardrails".to_string()),
             });
         }
-        let lower = candidate.to_ascii_lowercase();
+        let lower = candidate.replace('\\', "/").to_ascii_lowercase();
         let touches_protected = protected.iter().any(|p| !p.is_empty() && lower.contains(p));
         if touches_protected && (is_write_tool || mutate_re.is_match(candidate)) {
             return Some(Evaluation {
@@ -602,6 +608,32 @@ mod tests {
                 .unwrap()
                 .rule
                 .as_deref(),
+            Some("self-protect")
+        );
+        // Windows mixed path separators (`\` vs `/`) must still match protected policy/hook paths.
+        let win_pol = Path::new(r"C:\Users\dev\strict.yaml");
+        assert_eq!(
+            check_self_protect(
+                &["C:/Users/dev/strict.yaml".to_string()],
+                Some("Write"),
+                win_pol,
+                aud
+            )
+            .unwrap()
+            .rule
+            .as_deref(),
+            Some("self-protect")
+        );
+        assert_eq!(
+            check_self_protect(
+                &[r"C:\Users\dev\.claude\settings.json".to_string()],
+                Some("Edit"),
+                win_pol,
+                aud
+            )
+            .unwrap()
+            .rule
+            .as_deref(),
             Some("self-protect")
         );
         assert_eq!(

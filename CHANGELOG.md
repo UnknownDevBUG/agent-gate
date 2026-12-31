@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-31
+
+### Fixed
+
+- **Windows `self_protect` Path Separator Normalization (`src/policy.rs`):**
+  - Normalized `\` to `/` in `policy_path`, `audit_path`, and incoming candidate strings inside `check_self_protect` so Windows agents passing forward-slash paths (`C:/.../policy.yaml`) or backslash paths (`C:\...\.claude\settings.json`) are consistently blocked.
+- **CI Quota Guard, SHA Pinning & Automated Release Notes (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/version-check.py`):**
+  - Pinned all GitHub Actions to immutable commit SHAs, guarded hosted CI/release jobs to run on the public OSS repository (zero private Actions quota burn), and extracted GitHub Release notes directly from `CHANGELOG.md` via `scripts/version-check.py`.
+
 ## [1.4.0] - 2026-12-31
 
 ### Added

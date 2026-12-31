@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Verify that version numbers agree across Cargo.toml, Cargo.lock, CHANGELOG.md, and USAGE.md.
+
+Usage:
+  python3 scripts/version-check.py               # verify all version references agree
+  python3 scripts/version-check.py --notes 1.4.1 # print CHANGELOG.md release notes for 1.4.1
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cargo_version() -> str:
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not m:
+        sys.exit("ERROR: cannot parse version from Cargo.toml")
+    return m.group(1)
+
+
+def cargo_lock_version() -> str | None:
+    lock = ROOT / "Cargo.lock"
+    if not lock.exists():
+        return None
+    text = lock.read_text(encoding="utf-8")
+    m = re.search(
+        r'name\s*=\s*"agent-gate"\s*\nversion\s*=\s*"([^"]+)"', text, re.MULTILINE
+    )
+    return m.group(1) if m else None
+
+
+def changelog_versions() -> list[str]:
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    return re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE)
+
+
+def extract_notes(version: str) -> str:
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    m = re.search(
+        rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    if not m:
+        sys.exit(f"ERROR: CHANGELOG.md has no section for [{version}]")
+    return m.group(1).strip()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate agent-gate version alignment.")
+    parser.add_argument("--notes", metavar="VERSION", help="Print changelog notes for VERSION")
+    args = parser.parse_args()
+
+    if args.notes:
+        ver = args.notes.lstrip("v")
+        print(extract_notes(ver))
+        return 0
+
+    ver = cargo_version()
+    errors: list[str] = []
+
+    lock_ver = cargo_lock_version()
+    if lock_ver and lock_ver != ver:
+        errors.append(f"Cargo.lock has agent-gate {lock_ver}, expected {ver}")
+
+    cl_vers = changelog_versions()
+    if not cl_vers:
+        errors.append("CHANGELOG.md has no released version sections")
+    elif cl_vers[0] != ver:
+        errors.append(f"CHANGELOG.md latest section is [{cl_vers[0]}], expected [{ver}]")
+
+    usage = ROOT / "USAGE.md"
+    if usage.exists():
+        usage_text = usage.read_text(encoding="utf-8")
+        if f"agent-gate-v{ver}-" not in usage_text:
+            errors.append(f"USAGE.md release binary example does not reference v{ver}")
+
+    if errors:
+        for e in errors:
+            print(f"VERSION DRIFT: {e}", file=sys.stderr)
+        return 1
+
+    print(f"Version check OK (v{ver} aligned across Cargo.toml, Cargo.lock, CHANGELOG.md, USAGE.md).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

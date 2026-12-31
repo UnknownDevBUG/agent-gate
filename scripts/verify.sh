@@ -35,6 +35,12 @@ if [[ -f scripts/docs-check.sh ]]; then
 else
   na "docs-check.sh not present in this checkout"
 fi
+if [[ -f scripts/check-docs-impact.py ]] && command -v python3 >/dev/null 2>&1; then
+  python3 scripts/check-docs-impact.py
+fi
+if [[ -f scripts/version-check.py ]] && command -v python3 >/dev/null 2>&1; then
+  python3 scripts/version-check.py
+fi
 
 echo "== lint =="
 if [[ -f package.json ]]; then

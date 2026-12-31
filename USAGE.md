@@ -21,9 +21,9 @@ curl -LsSf https://raw.githubusercontent.com/UnknownDevBUG/agent-gate/main/insta
 ```sh
 # Verify checksum and GitHub build provenance before installing
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v1.4.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v1.4.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v1.4.0-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v1.4.1-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 

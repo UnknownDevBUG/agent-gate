@@ -145,7 +145,7 @@ def main() -> int:
                         errors.append(
                             f"{rel} CLI subcommand count drifted from src/main.rs ({cmd_count})"
                         )
-            # Verify README.md documents every CLI subcommand and key public flags from src/main.rs.
+            # Verify README.md documents every CLI subcommand and every `#[arg(long ...)]` flag dynamically from src/main.rs.
             if readme.exists():
                 readme_txt = readme.read_text(encoding="utf-8")
                 for variant in variants:
@@ -154,10 +154,22 @@ def main() -> int:
                         errors.append(
                             f"README.md missing CLI subcommand `{kebab}` defined in src/main.rs"
                         )
-                for flag in ("--allow-host", "--broker", "--proxy", "--pdf", "--fix", "--bom", "--no-net"):
+                # Dynamically extract every `--long` flag defined on Command variants in src/main.rs.
+                cmd_body = m.group(1)
+                discovered_flags: set[str] = set()
+                for fm in re.finditer(
+                    r"#\[arg\(([^]]*)\)\]\s*\n\s*([a-z_][a-z0-9_]*)\s*:", cmd_body
+                ):
+                    attrs, field = fm.group(1), fm.group(2)
+                    if "long" not in attrs:
+                        continue
+                    lm = re.search(r'long\s*=\s*"([^"]+)"', attrs)
+                    flag = f"--{lm.group(1) if lm else field.replace('_', '-')}"
+                    discovered_flags.add(flag)
+                for flag in sorted(discovered_flags):
                     if flag not in readme_txt:
                         errors.append(
-                            f"README.md missing CLI flag `{flag}` defined in src/main.rs"
+                            f"README.md missing CLI flag `{flag}` defined in src/main.rs (run `python3 scripts/sync-readme.py`)"
                         )
 
     err_doc = ROOT / "docs/reference/error-codes.md"

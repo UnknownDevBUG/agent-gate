@@ -1,0 +1,32 @@
+{
+  "version": "1.6.1",
+  "binary_mb": 4.47,
+  "runs": 20,
+  "tests_ast": 138,
+  "workloads": {
+    "small_allow": {
+      "label": "hook allow (small log)",
+      "median_ms": 10.18,
+      "p95_ms": 10.57,
+      "rss_mb": 8.27
+    },
+    "ast_block": {
+      "label": "hook block AST (small log)",
+      "median_ms": 10.25,
+      "p95_ms": 10.43,
+      "rss_mb": 8.42
+    },
+    "log_10mb": {
+      "label": "hook allow (10 MB audit.jsonl)",
+      "median_ms": 10.25,
+      "p95_ms": 10.47,
+      "rss_mb": 7.89
+    },
+    "unknown_block": {
+      "label": "hook block (unknown agent auto_extract)",
+      "median_ms": 10.26,
+      "p95_ms": 10.46,
+      "rss_mb": 8.33
+    }
+  }
+}

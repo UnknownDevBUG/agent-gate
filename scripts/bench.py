@@ -4,6 +4,7 @@
 Usage:
   python3 scripts/bench.py                  # uses target/release/agent-gate
   python3 scripts/bench.py --bin /path/bin  # custom binary
+  python3 scripts/bench.py --json           # machine-readable JSON output
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ def main() -> int:
         help="Path to compiled agent-gate binary",
     )
     parser.add_argument("--runs", type=int, default=20, help="Measured runs per workload")
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args()
 
     binary = args.bin
@@ -84,6 +86,7 @@ def main() -> int:
 
         workloads = [
             (
+                "small_allow",
                 "hook allow (small log)",
                 audit_small,
                 json.dumps(
@@ -95,6 +98,7 @@ def main() -> int:
                 ).encode(),
             ),
             (
+                "ast_block",
                 "hook block AST (small log)",
                 audit_small,
                 json.dumps(
@@ -106,6 +110,7 @@ def main() -> int:
                 ).encode(),
             ),
             (
+                "log_10mb",
                 "hook allow (10 MB audit.jsonl)",
                 audit_10mb,
                 json.dumps(
@@ -116,11 +121,19 @@ def main() -> int:
                     }
                 ).encode(),
             ),
+            (
+                "unknown_block",
+                "hook block (unknown agent auto_extract)",
+                audit_small,
+                json.dumps({"cmd": "rm -rf /"}).encode(),
+            ),
         ]
 
         size_mb = os.path.getsize(binary) / (1024 * 1024)
-        print(f"Binary: {binary} ({size_mb:.2f} MB), runs={args.runs}")
-        for name, audit_path, payload in workloads:
+        results = {}
+        if not args.json:
+            print(f"Binary: {binary} ({size_mb:.2f} MB), runs={args.runs}")
+        for key, name, audit_path, payload in workloads:
             Path(pol).write_text(
                 base_yaml.replace("~/.local/share/agent-gate/audit.jsonl", audit_path),
                 encoding="utf-8",
@@ -135,8 +148,26 @@ def main() -> int:
             p50 = statistics.median(times)
             p95 = times[max(0, int(len(times) * 0.95) - 1)]
             rss = measure_rss_mb(binary, pol, payload)
-            rss_str = f"{rss:5.2f} MB" if rss is not None else "n/a"
-            print(f"  {name:34s} | median: {p50:6.2f} ms | p95: {p95:6.2f} ms | peak RSS: {rss_str}")
+            results[key] = {
+                "label": name,
+                "median_ms": round(p50, 2),
+                "p95_ms": round(p95, 2),
+                "rss_mb": round(rss, 2) if rss is not None else None,
+            }
+            if not args.json:
+                rss_str = f"{rss:5.2f} MB" if rss is not None else "n/a"
+                print(f"  {name:38s} | median: {p50:6.2f} ms | p95: {p95:6.2f} ms | peak RSS: {rss_str}")
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "binary_mb": round(size_mb, 2),
+                        "runs": args.runs,
+                        "workloads": results,
+                    },
+                    indent=2,
+                )
+            )
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

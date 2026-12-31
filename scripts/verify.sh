@@ -41,6 +41,9 @@ fi
 if [[ -f scripts/version-check.py ]] && command -v python3 >/dev/null 2>&1; then
   python3 scripts/version-check.py
 fi
+if [[ -f scripts/sync-readme.py ]] && command -v python3 >/dev/null 2>&1; then
+  python3 scripts/sync-readme.py --check
+fi
 
 echo "== lint =="
 if [[ -f package.json ]]; then

@@ -108,15 +108,17 @@ Shortcuts: `1`/`2`/`3`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in
 
 Because `agent-gate` is a single native Rust binary with **no background daemon**, it uses **0 MB RAM and 0 open ports while idle**. Measured on Apple Silicon macOS (`--release --locked --features ast`, `strict` pack with 22 rules, 25 runs via `perf_counter` + `/usr/bin/time -l`):
 
+<!-- BEGIN:BENCH-TABLE -->
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `10.2 ms` | `12.3 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.7 ms` | `11.1 ms` | `8.0 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.3 ms` | `10.7 ms` | `8.2 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
-| `hook` block (Unknown agent `auto_extract`) | `10.7 ms` | `12.7 ms` | `6.4 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `10.2 ms` | `10.6 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.2 ms` | `10.4 ms` | `8.4 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.2 ms` | `10.5 ms` | `7.9 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
+| `hook` block (Unknown agent `auto_extract`) | `10.3 ms` | `10.5 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.47 MB`** | Single native binary (`v1.6.1`, includes `jsonc-parser` & `toml_edit`) |
+| **Release binary (`--features ast`)** | — | — | **`4.47 MB`** | Single native binary (`v1.6.1`, `138` tests passing) |
+<!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
 
@@ -294,34 +296,37 @@ rules:
 
 First match wins, so place narrow rules above broad ones. Both `audit` and `traffic` prune old entries atomically by age (`max_days`) and size cap (`max_mb`, keeping newest lines).
 
+<!-- BEGIN:CLI-TABLE -->
 | Command | Purpose |
 | --- | --- |
-| `setup [--pack P] [--mode M] [--agent A] [--mcp]` | auto-discover Claude/Cursor/Gemini/Windsurf (+ custom YAML connectors), write policy, attach hooks, and optionally wrap all MCP configs |
-| `unhook [--agent A]` | remove only `agent-gate` hook entries from agent configs |
-| `mcp-wrap [--file F] [--undo] [--dry-run]` | auto-discover JSON (`mcpServers`/`servers`), Zed JSONC (`context_servers`), and Codex TOML (`config.toml`) configs, edit in place preserving comments and formatting, back up fail-closed to `.agent-gate.bak`, and wrap/unwrap stdio MCP servers with `mcp-proxy` |
-| `lock [--all]` / `unlock [--all]` | lock/unlock `agent-gate.yaml` (and optionally hook configs) at the OS level (`chflags uchg` / `chmod 0444`) |
-| `proxy [--port P] [--upstream U] [--agent A]` | opt-in local reverse proxy (`127.0.0.1`) with secret DLP (`403`/`415`), token limits (`429`), and redacted token telemetry |
-| `env` | print POSIX shell snippet (`eval "$(agent-gate env)"`) providing `ag <any-agent>` |
-| `mode <observe\|enforce>` | switch active policy mode in place |
-| `allow (--command C \| --pattern P) [--tool T]` | prepend a narrow `allow` rule at the top of `agent-gate.yaml` atomically (refuses when OS-locked) |
-| `doctor [--fix] [--bom] [--json]` | audit policy, mode, OS lock, IDE hook integrity, MCP coverage, skills, and SHA-256 audit chain; `--fix` repairs hooks/MCP idempotently (respecting OS locks) |
-| `report [--format text\|json\|csv\|md\|html\|sarif] [--window 24h] [-o FILE] [--pdf FILE]` | export formal security & token reports with OWASP `ASI01`–`ASI10` impact analysis, Posture Grade (`A`–`F`), AIBOM, and audit chain root SHA-256 |
-| `audit-verify [--file F]` | verify SHA-256 hash-chain integrity of `audit.jsonl` (detects edited, deleted, or reordered entries) |
-| `status` | show policy, detected connectors, universally discovered MCP configs, channels, and audit summary |
-| `hook` | provider-agnostic `PreToolUse` & `PostToolUse` evaluator (auto-extracts JSON schemas; blocks indirect prompt injection in tool outputs) |
-| `check` | validate YAML, compile regexes, flag shadowed rules, check file permissions, and verify env vars |
-| `eval <cmd> [--tool T]` | dry-run a command and print matched rule plus AST expansions |
-| `init [--pack default\|strict\|paranoid]` | write a starter policy file from a built-in pack |
-| `scan <path> [--json]` | scan skills and MCP configs for prompt injection, invisible Unicode smuggling, and secrets (`exit 1` on findings) |
-| `scan-installed [--json]` | auto-discover and scan all installed agent skill, hook, and MCP directories on this machine |
-| `scan-repo [DIR] [--json]` | pre-trust repository scanner for malicious IDE hooks, rogue `.mcp.json`, and hidden Unicode traps |
-| `logs [--limit N] [--file F] [--action A] [--json]` | print recent audit entries as `UTC-time action [rule] command` |
-| `show-config [--json]` | print effective merged policy as YAML or JSON |
-| `mcp-proxy -- <cmd>` | MCP stdio proxy: gates `tools/call`, detects `tools/list` rug pulls, blocks indirect prompt injection in tool outputs |
-| `sandbox [--no-net \| --allow-host D] [--allow-write P] [--dry-run] -- <cmd>` | run any agent inside an OS-level sandbox (macOS `sandbox-exec` / Linux `bwrap`) blocking credential reads, external writes, offline (`--no-net`), or domain-filtered kernel egress (`--allow-host` on macOS) |
-| `wrap` / `run [--proxy] [--broker] [--upstream U] -- <agent>` | run any AI agent or local CLI with `SHELL` pointing at the shim, `AGENT_GATE_AGENT` set, optional ephemeral loopback DLP/token proxy (`--proxy`), and in-memory Secret Broker (`--broker`) |
-| `shell` | shell shim: checks `-c` arguments through the policy engine, then execs the real shell |
-| `tui [--tab guard\|tokens\|settings]` | interactive terminal monitor (Guard events, Tokens & Traffic, Settings, and `?` About) |
+| `setup [--mode <MODE>] [--pack <PACK>] [--agent <AGENT>] [--mcp] [--dry-run]` | Auto-discover installed AI agents (Claude, Cursor, Gemini, Windsurf + custom) and attach hooks |
+| `unhook [--agent <AGENT>] [--dry-run]` | Remove agent-gate hooks from AI agent configurations |
+| `mcp-wrap [--file FILE] [--undo] [--dry-run]` | Discover JSON, Zed JSONC, and Codex TOML configs and wrap stdio servers with mcp-proxy |
+| `env` | Print a shell snippet (`eval "$(agent-gate env)"`) to guard any CLI agent via `ag <cmd>` |
+| `mode <mode>` | Switch active policy mode (`observe` or `enforce`) in place |
+| `allow [--tool <TOOL>] [--pattern <PATTERN>] [--command <COMMAND>] [--name <NAME>] [--reason <REASON>]` | Insert a narrow `allow` rule at the top of agent-gate.yaml (first-match override, lock-safe) |
+| `status` | Show policy, detected connectors, discovered MCP configs, channels, and audit summary |
+| `doctor [--fix] [--bom] [--json]` | Run a machine-wide guardrail health audit (and optional Agent Bill of Materials with --bom) |
+| `report [--format <FORMAT>] [--window <WINDOW>] [--output FILE] [--pdf FILE]` | Export formal security & token reports as text, JSON, CSV, Markdown, HTML, SARIF, or PDF |
+| `audit-verify [--file FILE]` | Verify the SHA-256 tamper-evident hash chain of audit.jsonl |
+| `hook` | Evaluate a hook payload from stdin against the policy (provider-agnostic) |
+| `check` | Validate policy syntax, regexes, rule hygiene, permissions, and env vars |
+| `eval <command> [--tool <TOOL>]` | Dry-run a command against the policy (shows AST expansion if compiled with `ast`) |
+| `init [--output FILE] [--mode <MODE>] [--pack <PACK>] [--force]` | Write a starter policy file from a built-in pack |
+| `scan <path> [--json]` | Scan files for prompt injection, invisible Unicode smuggling, and secrets |
+| `scan-installed [--json]` | Auto-discover and scan all installed agent skills, hooks, and MCP configs |
+| `scan-repo <path> [--json]` | Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and traps |
+| `logs [--limit <LIMIT>] [--file FILE] [--action <ACTION>] [--json]` | Show recent audit log entries |
+| `show-config [--json]` | Print the effective policy as YAML (or JSON with --json) |
+| `mcp-proxy -- <CMD>` | Proxy an MCP server over stdio, gate tools/call, and scan tools/list + outputs |
+| `wrap / run [--proxy] [--broker] [--upstream <UPSTREAM>] -- <CMD>` | Run any AI agent with SHELL pointing at agent-gate (alias: `run`) |
+| `shell -- <CMD>` | Shell shim invoked via wrapped SHELL (evaluates `-c` command then execs real shell) |
+| `lock [--all]` | Lock agent-gate.yaml (and optionally hook configs with --all) at the OS level |
+| `unlock [--all]` | Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all) |
+| `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
+| `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
+| `tui [--tab <TAB>]` | Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings) |
+<!-- END:CLI-TABLE -->
 
 `scan` rules live in `src/scan.rs`. Read them before trusting them.
 

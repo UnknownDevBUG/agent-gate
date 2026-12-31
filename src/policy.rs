@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde_json::Value;
 
 use crate::audit;
@@ -28,26 +28,35 @@ impl Evaluation {
 
 struct CompiledRule {
     name: String,
-    regex: Regex,
     tool: Option<String>,
     action: Action,
     reason: Option<String>,
 }
 
-/// Pre-compiled rule list so regexes are validated once and never recompiled per command.
+/// Pre-compiled rule list backed by a single-pass `RegexSet` so all policy rules
+/// match in one linear DFA scan per candidate while preserving first-match precedence.
 pub struct CompiledPolicy {
+    regex_set: RegexSet,
     rules: Vec<CompiledRule>,
 }
 
 impl CompiledPolicy {
     pub fn compile(rules: &[Rule]) -> Result<Self> {
-        let mut compiled = Vec::with_capacity(rules.len());
-        for rule in rules {
-            let regex = Regex::new(&rule.pattern)
-                .with_context(|| format!("invalid regex in rule '{}'", rule.name))?;
-            compiled.push(CompiledRule {
+        let patterns: Vec<&str> = rules.iter().map(|r| r.pattern.as_str()).collect();
+        let regex_set = match RegexSet::new(&patterns) {
+            Ok(set) => set,
+            Err(_) => {
+                for rule in rules {
+                    Regex::new(&rule.pattern)
+                        .with_context(|| format!("invalid regex in rule '{}'", rule.name))?;
+                }
+                RegexSet::new(&patterns).context("failed to compile policy regex set")?
+            }
+        };
+        let compiled = rules
+            .iter()
+            .map(|rule| CompiledRule {
                 name: rule.name.clone(),
-                regex,
                 tool: rule
                     .tool
                     .as_deref()
@@ -56,27 +65,31 @@ impl CompiledPolicy {
                     .map(|t| t.to_ascii_lowercase()),
                 action: rule.action,
                 reason: rule.reason.clone(),
-            });
-        }
-        Ok(Self { rules: compiled })
+            })
+            .collect();
+        Ok(Self {
+            regex_set,
+            rules: compiled,
+        })
     }
 
     /// Evaluate rules in order with an optional tool name filter.
     pub fn evaluate_for_tool(&self, command: &str, tool_name: Option<&str>) -> Evaluation {
-        let tool_lower = tool_name.map(|t| t.to_ascii_lowercase());
-        for rule in &self.rules {
+        if self.rules.is_empty() {
+            return Evaluation::allow();
+        }
+        for idx in self.regex_set.matches(command).into_iter() {
+            let rule = &self.rules[idx];
             if let Some(expected_tool) = rule.tool.as_deref() {
-                if tool_lower.as_deref() != Some(expected_tool) {
+                if !tool_name.is_some_and(|t| t.eq_ignore_ascii_case(expected_tool)) {
                     continue;
                 }
             }
-            if rule.regex.is_match(command) {
-                return Evaluation {
-                    action: rule.action,
-                    rule: Some(rule.name.clone()),
-                    reason: rule.reason.clone(),
-                };
-            }
+            return Evaluation {
+                action: rule.action,
+                rule: Some(rule.name.clone()),
+                reason: rule.reason.clone(),
+            };
         }
         Evaluation::allow()
     }

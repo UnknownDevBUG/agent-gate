@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -568,30 +568,68 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     write_res
 }
 
+/// Return the last `limit` non-empty lines by seeking backwards from EOF in bounded chunks.
+/// Reads O(`limit`) bytes (~24 KiB for circuit-breaker checks) even when `audit.jsonl` is 20+ MiB.
 pub fn tail(path: &Path, limit: usize) -> Result<Vec<String>> {
-    if !path.exists() {
+    if limit == 0 || !path.exists() {
         return Ok(Vec::new());
     }
-    let file = fs::File::open(path)
+    let mut file = fs::File::open(path)
         .with_context(|| format!("cannot open audit log {}", path.display()))?;
-    let reader = BufReader::new(file);
-    let mut lines = Vec::new();
-    for line in reader.lines() {
-        let line = line.with_context(|| format!("cannot read audit log {}", path.display()))?;
-        if !line.trim().is_empty() {
-            lines.push(line);
+    let len = file
+        .metadata()
+        .with_context(|| format!("cannot stat audit log {}", path.display()))?
+        .len();
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut window = (limit as u64).saturating_mul(512).clamp(16_384, 262_144);
+    loop {
+        let start = len.saturating_sub(window);
+        file.seek(SeekFrom::Start(start))
+            .with_context(|| format!("cannot seek audit log {}", path.display()))?;
+        let to_read = (len - start) as usize;
+        let mut buf = Vec::with_capacity(to_read);
+        Read::by_ref(&mut file)
+            .take(to_read as u64)
+            .read_to_end(&mut buf)
+            .with_context(|| format!("cannot read audit log {}", path.display()))?;
+
+        let text = String::from_utf8_lossy(&buf);
+        // When starting mid-file, drop the first partial line before the first newline.
+        let slice = if start > 0 {
+            match text.find('\n') {
+                Some(idx) => &text[idx + 1..],
+                None => "",
+            }
+        } else {
+            &text
+        };
+
+        let mut lines: Vec<&str> = slice
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        if lines.len() >= limit || start == 0 {
+            if lines.len() > limit {
+                lines = lines.split_off(lines.len() - limit);
+            }
+            return Ok(lines.into_iter().map(str::to_string).collect());
         }
+        window = window.saturating_mul(2).min(len);
     }
-    if lines.len() > limit {
-        lines = lines.split_off(lines.len() - limit);
-    }
-    Ok(lines)
 }
 
-fn redaction_rules() -> &'static [(Regex, &'static str)] {
-    static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
-    RULES.get_or_init(|| {
-        let defs: [(&str, &str); 11] = [
+struct RedactionMatcher {
+    set: RegexSet,
+    rules: Vec<(Regex, &'static str)>,
+}
+
+fn redaction_matcher() -> &'static RedactionMatcher {
+    static MATCHER: OnceLock<RedactionMatcher> = OnceLock::new();
+    MATCHER.get_or_init(|| {
+        let defs: [(&str, &str); 12] = [
             // Quoted key=value / key: "value" secrets (handles whitespace inside quotes)
             (
                 r#"(?i)(api[_-]?key|token|secret|password|passwd)\s*([=:])\s*(?:"[^"]*"|'[^']*')"#,
@@ -617,30 +655,42 @@ fn redaction_rules() -> &'static [(Regex, &'static str)] {
             (r"github_pat_[A-Za-z0-9_]{20,}", "[REDACTED]"),
             // AWS access key IDs
             (r"AKIA[0-9A-Z]{16}", "[REDACTED]"),
-            // Slack & Telegram bot tokens
+            // Slack tokens
             (r"xox[baprs]-[A-Za-z0-9-]{10,}", "[REDACTED]"),
+            // Generic Bearer tokens
             (r"(?i)bearer\s+[A-Za-z0-9._\-]+", "Bearer [REDACTED]"),
+            // Telegram bot token format: <digits>:AA<chars>
+            (r"\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}\b", "[REDACTED]"),
         ];
-        defs.iter()
-            .filter_map(|(pattern, replacement)| {
-                Regex::new(pattern).ok().map(|re| (re, *replacement))
+        let patterns: Vec<&str> = defs.iter().map(|(p, _)| *p).collect();
+        let set = RegexSet::new(&patterns).expect("valid redaction regex set");
+        let rules = defs
+            .iter()
+            .map(|(pattern, replacement)| {
+                (
+                    Regex::new(pattern).expect("valid redaction regex"),
+                    *replacement,
+                )
             })
-            .collect()
+            .collect();
+        RedactionMatcher { set, rules }
     })
 }
 
 /// Remove common secret shapes before writing or displaying a command.
+/// Uses a single-pass `RegexSet` fast-path so clean strings avoid 12 regex scans and extra clones.
 pub fn redact(input: &str) -> String {
+    let matcher = redaction_matcher();
+    let hits = matcher.set.matches(input);
+    if !hits.matched_any() {
+        return input.to_string();
+    }
     let mut out = input.to_string();
-    for (re, replacement) in redaction_rules() {
+    for idx in hits.into_iter() {
+        let (re, replacement) = &matcher.rules[idx];
         out = re.replace_all(&out, *replacement).into_owned();
     }
-    // Telegram bot token format: <digits>:AA<chars> (separate pass to avoid interfering with ports)
-    static TG_TOKEN: OnceLock<Regex> = OnceLock::new();
-    let tg = TG_TOKEN.get_or_init(|| {
-        Regex::new(r"\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}\b").expect("valid telegram regex")
-    });
-    tg.replace_all(&out, "[REDACTED]").into_owned()
+    out
 }
 
 #[cfg(test)]
@@ -940,6 +990,36 @@ mod tests {
         let rep = verify_chain(&path).unwrap();
         assert!(rep.is_ok(), "errors: {:?}", rep.errors);
         assert_eq!(rep.verified_lines, 50);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tail_reads_exact_last_n_lines_across_large_file_via_reverse_seek() {
+        let path = temp_file("tail-large.jsonl");
+        let pad = "x".repeat(400);
+        let mut content = String::new();
+        for i in 0..250 {
+            content.push_str(&format!("line-{i:04}-{pad}\n"));
+        }
+        fs::write(&path, &content).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > 100_000);
+
+        let last_5 = tail(&path, 5).unwrap();
+        assert_eq!(last_5.len(), 5);
+        assert!(last_5[0].starts_with("line-0245-"));
+        assert!(last_5[4].starts_with("line-0249-"));
+
+        // Requesting more than window size doubles window cleanly and returns exact count.
+        let last_120 = tail(&path, 120).unwrap();
+        assert_eq!(last_120.len(), 120);
+        assert!(last_120[0].starts_with("line-0130-"));
+        assert!(last_120[119].starts_with("line-0249-"));
+
+        // Requesting more than total lines returns all 250 lines cleanly.
+        let all = tail(&path, 500).unwrap();
+        assert_eq!(all.len(), 250);
+        assert!(all[0].starts_with("line-0000-"));
+
         let _ = fs::remove_file(&path);
     }
 }

@@ -563,6 +563,7 @@ fn event_loop(
 ) -> Result<()> {
     let mut last_poll = Instant::now();
     let mut last_rss = Instant::now();
+    let mut dirty = true;
 
     loop {
         if !app.paused && last_poll.elapsed() >= REFRESH_INTERVAL {
@@ -570,93 +571,101 @@ fn event_loop(
             let t_sig = file_signature(traffic_path);
             if a_sig != app.last_file_sig || t_sig != app.last_traffic_sig {
                 reload_data(audit_path, traffic_path, app);
+                dirty = true;
             }
             last_poll = Instant::now();
         }
         if last_rss.elapsed() >= RSS_REFRESH_INTERVAL {
             app.meta.rss_kb = current_rss_kb();
             last_rss = Instant::now();
+            dirty = true;
         }
 
-        terminal
-            .draw(|frame| draw(frame, app))
-            .context("cannot draw terminal UI")?;
+        if dirty {
+            terminal
+                .draw(|frame| draw(frame, app))
+                .context("cannot draw terminal UI")?;
+            dirty = false;
+        }
         if !event::poll(Duration::from_millis(150))? {
             continue;
         }
-        let Event::Key(key) = event::read()? else {
-            continue;
-        };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-
-        if app.show_about {
-            if matches!(
-                key.code,
-                KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
-            ) {
-                app.show_about = false;
+        match event::read()? {
+            Event::Resize(_, _) => {
+                dirty = true;
+                continue;
             }
-            continue;
-        }
-
-        if app.searching {
-            match key.code {
-                KeyCode::Esc | KeyCode::Enter => app.searching = false,
-                KeyCode::Backspace => {
-                    app.query.pop();
-                    app.clamp_selection();
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                dirty = true;
+                if app.show_about {
+                    if matches!(
+                        key.code,
+                        KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
+                    ) {
+                        app.show_about = false;
+                    }
+                    continue;
                 }
-                KeyCode::Char(c) => {
-                    app.query.push(c);
-                    app.selected = 0;
-                }
-                _ => {}
-            }
-            continue;
-        }
 
-        // Global shortcuts across all tabs
-        match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-            KeyCode::Char('?') => {
-                app.show_about = true;
-                continue;
-            }
-            KeyCode::Char('1') => {
-                app.tab = Tab::Guard;
-                continue;
-            }
-            KeyCode::Char('2') => {
-                app.tab = Tab::Tokens;
-                continue;
-            }
-            KeyCode::Char('3') => {
-                app.tab = Tab::Settings;
-                app.policy_locked = lock::is_locked(&app.policy_path);
-                continue;
-            }
-            KeyCode::Tab => {
-                app.tab = app.tab.next();
-                continue;
-            }
-            KeyCode::Char('p') => {
-                app.paused = !app.paused;
-                continue;
-            }
-            KeyCode::Char('r') => {
-                reload_data(audit_path, traffic_path, app);
-                app.meta.rss_kb = current_rss_kb();
-                continue;
+                if app.searching {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::Enter => app.searching = false,
+                        KeyCode::Backspace => {
+                            app.query.pop();
+                            app.clamp_selection();
+                        }
+                        KeyCode::Char(c) => {
+                            app.query.push(c);
+                            app.selected = 0;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                // Global shortcuts across all tabs
+                match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                    KeyCode::Char('?') => {
+                        app.show_about = true;
+                        continue;
+                    }
+                    KeyCode::Char('1') => {
+                        app.tab = Tab::Guard;
+                        continue;
+                    }
+                    KeyCode::Char('2') => {
+                        app.tab = Tab::Tokens;
+                        continue;
+                    }
+                    KeyCode::Char('3') => {
+                        app.tab = Tab::Settings;
+                        app.policy_locked = lock::is_locked(&app.policy_path);
+                        continue;
+                    }
+                    KeyCode::Tab => {
+                        app.tab = app.tab.next();
+                        continue;
+                    }
+                    KeyCode::Char('p') => {
+                        app.paused = !app.paused;
+                        continue;
+                    }
+                    KeyCode::Char('r') => {
+                        reload_data(audit_path, traffic_path, app);
+                        app.meta.rss_kb = current_rss_kb();
+                        continue;
+                    }
+                    _ => {}
+                }
+
+                match app.tab {
+                    Tab::Guard => handle_guard_key(key.code, app),
+                    Tab::Tokens => handle_tokens_key(key.code, app),
+                    Tab::Settings => handle_settings_key(key.code, app),
+                }
             }
             _ => {}
-        }
-
-        match app.tab {
-            Tab::Guard => handle_guard_key(key.code, app),
-            Tab::Tokens => handle_tokens_key(key.code, app),
-            Tab::Settings => handle_settings_key(key.code, app),
         }
     }
 }

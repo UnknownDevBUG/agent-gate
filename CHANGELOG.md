@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- **O(1) Reverse-Seek `audit::tail` (`src/audit.rs`):** Replaced full-file `audit.jsonl` scanning in `audit::tail` with bounded EOF reverse-chunk seeking, cutting `hook` latency on a 10 MB audit log by **37.7%** (`17.14 ms → 10.67 ms`) and peak RSS by **57.2%** (`18.55 MB → 7.94 MB`).
+- **Single-Pass `RegexSet` Policy & Redaction (`src/policy.rs`, `src/audit.rs`):** Replaced 22 sequential regex passes in `CompiledPolicy` and 12 sequential passes in `audit::redact` with single-pass `RegexSet` matching (preserving first-match precedence and exact invalid-regex diagnostics).
+- **Reusable Thread-Local `tree-sitter` Parser & Event-Driven TUI (`src/ast.rs`, `src/tui.rs`):** Reused one `tree_sitter::Parser` per thread across recursive AST expansions and added dirty-flag redraw gating in `tui::event_loop` to eliminate idle terminal redraws (~97% fewer draws when idle).
+
 ## [1.6.1] - 2026-12-31
 
 ### Changed

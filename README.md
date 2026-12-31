@@ -110,9 +110,9 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `10.6 ms` | `13.9 ms` | `6.4 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.7 ms` | `13.1 ms` | `6.1 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (Cursor) | `10.3 ms` | `11.8 ms` | `6.7 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `11.7 ms` | `15.5 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.7 ms` | `11.0 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.7 ms` | `11.0 ms` | `7.9 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
 | `hook` block (Unknown agent `auto_extract`) | `10.7 ms` | `12.7 ms` | `6.4 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | `~0.9%` CPU while open |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |

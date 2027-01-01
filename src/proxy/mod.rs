@@ -7,7 +7,7 @@
 
 mod dlp;
 mod http;
-mod usage;
+pub(crate) mod usage;
 
 #[cfg(test)]
 mod tests;
@@ -244,6 +244,26 @@ pub fn handle_connection(
     let target_url = format!("{}{}", upstream_base.trim_end_matches('/'), forwarded_path);
 
     if let Some(reason) = check_token_budget(traffic_cfg, audit::now_unix()) {
+        let audit_cfg = crate::config::AuditConfig {
+            path: audit_path.to_path_buf(),
+            ..Default::default()
+        };
+        let _ = audit::append(
+            &audit_cfg,
+            &audit::Record {
+                ts: audit::now_unix(),
+                action: "block".to_string(),
+                mode: "enforce".to_string(),
+                request_id: Some(crate::security::generate_request_id()),
+                source: Some("proxy".to_string()),
+                agent: opts.agent.clone().or_else(|| Some(provider.clone())),
+                tool: Some("http_request".to_string()),
+                latency_ms: Some(0),
+                rule: Some("proxy-cost-cap".to_string()),
+                reason: Some(reason.clone()),
+                command: Some(forwarded_path.clone()),
+            },
+        );
         let body = serde_json::json!({
             "error": {
                 "type": "rate_limit_error",

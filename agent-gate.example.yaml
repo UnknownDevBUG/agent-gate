@@ -9,6 +9,13 @@ version: 1
 #   enforce — block/ask according to rules (default)
 mode: enforce
 
+# 4-tier Autonomy Dial (OWASP ASI08/ASI10):
+#   l0 - read-only (blocks writes, edits, and mutating commands)
+#   l1 - supervised (escalates non-read-only actions to ask)
+#   l2 - guarded (default: standard policy rules and safety invariants)
+#   l3 - autonomous (relaxes policy ask rules; keeps all blocks, taint, and cost caps)
+autonomy: l2
+
 # Block agent attempts to tamper with agent-gate policy, hook configs, or audit logs.
 self_protect: true
 
@@ -60,6 +67,8 @@ traffic:
   idle_mins: 5
   hourly_token_limit: 0      # hard 1h token cap for `proxy` (0 = unlimited)
   daily_token_limit: 0       # hard 24h token cap for `proxy` (0 = unlimited)
+  hourly_usd_limit: 0.0      # hard 1h USD spend cap for `proxy` (0.0 = unlimited, OWASP ASI10)
+  daily_usd_limit: 0.0       # hard 24h USD spend cap for `proxy` (0.0 = unlimited, OWASP ASI10)
   block_secrets: true        # outbound proxy DLP: HTTP 403 if request body leaks live secrets
   # allowed_hosts:           # optional upstream egress allowlist (empty = default routes)
   #   - api.anthropic.com

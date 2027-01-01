@@ -110,7 +110,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `9.8 ms` | `10.3 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.1`, `156` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.1`, `161` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -322,6 +322,8 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
 | `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
 | `shield <action> [--cmds <CMDS>]` | Enable, disable, or inspect vendor-agnostic Universal PATH Shield (`enable`, `disable`, `status`) |
+| `autonomy <level>` | Inspect or switch the 4-tier Autonomy Dial (`l0` read-only, `l1` supervised, `l2` guarded, `l3` autonomous) |
+| `undo <action> [--dir DIR] [--id ID] [--label TEXT] [--dry-run]` | Save, list, or restore workspace file snapshots (`save`, `list`, `restore`) |
 | `tui [--tab <TAB>]` | Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report) |
 <!-- END:CLI-TABLE -->
 

@@ -36,6 +36,7 @@ mod traffic;
 mod tui;
 mod tui_report;
 mod tui_views;
+mod undo;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -359,6 +360,28 @@ enum Command {
         #[arg(long)]
         cmds: Option<String>,
     },
+    /// Inspect or switch the 4-tier Autonomy Dial (`l0` read-only, `l1` supervised, `l2` guarded, `l3` autonomous)
+    Autonomy {
+        /// Target level (`l0`, `l1`, `l2`, `l3`, or `status`)
+        level: Option<String>,
+    },
+    /// Save, list, or restore workspace file snapshots (`save`, `list`, `restore`)
+    Undo {
+        /// Action: save, list, or restore
+        action: String,
+        /// Target workspace directory (defaults to current directory)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Snapshot ID to restore (defaults to latest)
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
+        /// Optional label for `undo save`
+        #[arg(long, value_name = "TEXT")]
+        label: Option<String>,
+        /// Preview restore changes without writing files
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report)
     Tui {
         /// Initial tab: guard, tokens, settings, or report
@@ -368,7 +391,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    reset_sigpipe();
+    cli_ops::reset_sigpipe();
     if let Some(shim_cmd) = shield::invoked_shim_name() {
         return shield::dispatch(&shim_cmd);
     }
@@ -386,22 +409,6 @@ fn main() -> ExitCode {
         }
     }
 }
-
-/// Restore default Unix SIGPIPE behavior so piping into `head`/`jq` exits cleanly without panic.
-#[cfg(unix)]
-fn reset_sigpipe() {
-    const SIGPIPE: i32 = 13;
-    const SIG_DFL: usize = 0;
-    extern "C" {
-        fn signal(sig: i32, handler: usize) -> usize;
-    }
-    unsafe {
-        let _ = signal(SIGPIPE, SIG_DFL);
-    }
-}
-
-#[cfg(not(unix))]
-fn reset_sigpipe() {}
 
 fn resolve_policy_path(explicit: Option<PathBuf>, prefer_global: bool) -> PathBuf {
     if let Some(path) = explicit {
@@ -586,54 +593,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
             port,
             upstream,
             agent,
-        } => {
-            let cfg = load_config(&policy_path).unwrap_or_default();
-            proxy::run(
-                &policy_path,
-                &cfg,
-                proxy::ProxyOptions {
-                    host,
-                    port,
-                    upstream,
-                    agent,
-                    broker: None,
-                },
-            )?;
-            Ok(ExitCode::SUCCESS)
-        }
+        } => cli_ops::run_proxy_cmd(&policy_path, host, port, upstream, agent),
         Command::Sandbox {
             no_net,
             allow_host,
             allow_write,
             dry_run,
             command,
-        } => {
-            // Fail closed if an existing policy file is invalid so `sandbox` controls are never silently dropped.
-            let cfg = if policy_path.exists() {
-                load_config(&policy_path)?
-            } else {
-                Config::default()
-            };
-            let mut allow_hosts = if no_net {
-                Vec::new()
-            } else {
-                cfg.sandbox.allow_hosts
-            };
-            allow_hosts.extend(allow_host);
-            sandbox::run(
-                &policy_path,
-                &sandbox::SandboxOptions {
-                    no_net,
-                    dry_run,
-                    allow_write,
-                    deny_read: cfg.sandbox.deny_read,
-                    allow_hosts,
-                    audit_path: cfg.audit.path,
-                },
-                &command,
-            )
-        }
+        } => cli_ops::run_sandbox_cmd(
+            &policy_path,
+            no_net,
+            allow_host,
+            allow_write,
+            dry_run,
+            &command,
+        ),
         Command::Shield { action, cmds } => shield::run_cli(&action, cmds.as_deref()),
+        Command::Autonomy { level } => cli_ops::run_autonomy(&policy_path, level.as_deref()),
+        Command::Undo {
+            action,
+            dir,
+            id,
+            label,
+            dry_run,
+        } => undo::run_cli(
+            &action,
+            dir.as_deref(),
+            id.as_deref(),
+            label.as_deref(),
+            dry_run,
+        ),
         Command::Tui { tab } => cli_ops::run_tui(&policy_path, &tab),
     }
 }
@@ -642,7 +631,6 @@ pub(crate) fn load_config(path: &Path) -> Result<Config> {
     config::load(path)
 }
 
-/// Evaluate a single command through the centralized security evaluation pipeline.
 pub(crate) fn evaluate_command(
     config: &Config,
     compiled: &CompiledPolicy,
@@ -650,11 +638,7 @@ pub(crate) fn evaluate_command(
     command: &str,
     tool_name: Option<&str>,
 ) -> Evaluation {
-    let mut req = security::SecurityRequest::new("eval", "cli");
-    req.tool = tool_name.map(str::to_string);
-    req.command = Some(command.to_string());
-    req.targets = vec![command.to_string()];
-    security::evaluate(config, compiled, policy_path, &req)
+    cli_ops::evaluate_command(config, compiled, policy_path, command, tool_name)
 }
 
 struct HookEvalInput<'a> {

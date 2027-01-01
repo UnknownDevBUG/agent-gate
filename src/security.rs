@@ -14,9 +14,62 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::{Action, Config};
 use crate::policy::{CompiledPolicy, Evaluation};
 use crate::{ast, audit, policy};
+
+/// 4-tier Autonomy Dial (`L0`-`L3`, OWASP ASI08/ASI10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AutonomyLevel {
+    /// Read-only inspection only; blocks writes, edits, shell execution, and network mutations.
+    L0,
+    /// Supervised: escalates every non-read-only action from `allow` to `ask`.
+    L1,
+    /// Guarded (default): standard policy rules + all runtime safety invariants.
+    #[default]
+    L2,
+    /// Autonomous with hard caps: relaxes ordinary policy `ask` rules to `allow`; never relaxes `block`, taint, or cost caps.
+    L3,
+}
+
+impl AutonomyLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AutonomyLevel::L0 => "l0",
+            AutonomyLevel::L1 => "l1",
+            AutonomyLevel::L2 => "l2",
+            AutonomyLevel::L3 => "l3",
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "l0" | "0" | "readonly" | "read-only" => Some(AutonomyLevel::L0),
+            "l1" | "1" | "supervised" => Some(AutonomyLevel::L1),
+            "l2" | "2" | "guarded" | "default" => Some(AutonomyLevel::L2),
+            "l3" | "3" | "autonomous" => Some(AutonomyLevel::L3),
+            _ => None,
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            AutonomyLevel::L0 => "read-only (blocks writes, edits, and mutating commands)",
+            AutonomyLevel::L1 => "supervised (escalates non-read-only actions to ask)",
+            AutonomyLevel::L2 => "guarded (standard policy rules and safety invariants)",
+            AutonomyLevel::L3 => {
+                "autonomous (relaxes policy ask rules; keeps all blocks, taint, and caps)"
+            }
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == AutonomyLevel::L2
+    }
+}
 
 static REQ_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -170,7 +223,101 @@ pub fn evaluate(
     let base_eval = compiled.evaluate_any(&candidates, tool_name);
 
     // 6. Cross-turn session taint tracking (OWASP ASI01 / ASI02).
-    crate::taint::evaluate_and_record(config, &audit_path, req, &candidates, base_eval)
+    let tainted_eval =
+        crate::taint::evaluate_and_record(config, &audit_path, req, &candidates, base_eval);
+
+    // 7. Autonomy Dial (L0-L3): tighten to read-only/supervised or relax non-invariant `ask`.
+    apply_autonomy_dial(config.autonomy, req, &candidates, tainted_eval)
+}
+
+fn apply_autonomy_dial(
+    level: AutonomyLevel,
+    req: &SecurityRequest,
+    candidates: &[String],
+    ev: Evaluation,
+) -> Evaluation {
+    match level {
+        AutonomyLevel::L2 => ev,
+        AutonomyLevel::L0 => {
+            if ev.action == Action::Block || is_readonly_request(req, candidates) {
+                ev
+            } else {
+                Evaluation {
+                    action: Action::Block,
+                    rule: Some("autonomy-l0-readonly".to_string()),
+                    reason: Some(
+                        "autonomy L0 (read-only) blocks write, edit, and mutating execution"
+                            .to_string(),
+                    ),
+                }
+            }
+        }
+        AutonomyLevel::L1 => {
+            if ev.action == Action::Allow && !is_readonly_request(req, candidates) {
+                Evaluation {
+                    action: Action::Ask,
+                    rule: Some("autonomy-l1-supervised".to_string()),
+                    reason: Some(
+                        "autonomy L1 (supervised) requires approval for non-read-only actions"
+                            .to_string(),
+                    ),
+                }
+            } else {
+                ev
+            }
+        }
+        AutonomyLevel::L3 => {
+            let is_hard_invariant = matches!(
+                ev.rule.as_deref(),
+                Some(
+                    "self-protect"
+                        | "workspace-jail"
+                        | "memory-poisoning"
+                        | "circuit-breaker"
+                        | "session-taint"
+                        | "session-taint-trifecta"
+                )
+            );
+            if ev.action == Action::Ask && !is_hard_invariant {
+                Evaluation::allow()
+            } else {
+                ev
+            }
+        }
+    }
+}
+
+fn is_readonly_request(req: &SecurityRequest, candidates: &[String]) -> bool {
+    if let Some(tool) = req.tool.as_deref() {
+        let lower = tool.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "read"
+                | "read_file"
+                | "view_file"
+                | "glob"
+                | "grep"
+                | "grep_search"
+                | "find_by_name"
+                | "ls"
+                | "list_dir"
+                | "websearch"
+        ) {
+            return true;
+        }
+    }
+    let primary = req
+        .command
+        .as_deref()
+        .or_else(|| candidates.first().map(String::as_str))
+        .unwrap_or("");
+    is_git_plumbing_poll(primary)
+        || matches!(
+            git_subcommand(primary),
+            Some("status" | "diff" | "log" | "branch")
+        )
+        || matches!(primary.trim(), "pwd" | "ls")
+        || primary.trim().starts_with("ls ")
 }
 
 /// Extract the git subcommand after stripping global flags (`-C`, `--git-dir`, `--work-tree`, `-c`).
@@ -327,6 +474,96 @@ mod tests {
             );
             assert_eq!(ev.rule.as_deref(), Some("memory-poisoning"));
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autonomy_dial_enforces_l0_l1_l2_l3_and_never_relaxes_hard_blocks() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-autonomy-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pol = dir.join("policy.yaml");
+        let rules = vec![
+            crate::config::Rule {
+                name: "block-rm".to_string(),
+                pattern: r"(?i)\brm\s+-rf\s+/".to_string(),
+                action: Action::Block,
+                tool: None,
+                reason: Some("destructive".to_string()),
+            },
+            crate::config::Rule {
+                name: "ask-push".to_string(),
+                pattern: r"(?i)\bgit\s+push\b".to_string(),
+                action: Action::Ask,
+                tool: None,
+                reason: Some("push".to_string()),
+            },
+        ];
+        let compiled = CompiledPolicy::compile(&rules).unwrap();
+        let make_cfg = |autonomy| Config {
+            autonomy,
+            rules: rules.clone(),
+            circuit_breaker: CircuitBreakerConfig {
+                max_repeats: 0,
+                window_secs: 60,
+            },
+            audit: crate::config::AuditConfig {
+                path: dir.join("audit.jsonl"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut read_req = SecurityRequest::new("hook", "claude");
+        read_req.tool = Some("Read".to_string());
+        read_req.targets = vec!["README.md".to_string()];
+
+        let mut write_req = SecurityRequest::new("hook", "claude");
+        write_req.tool = Some("Write".to_string());
+        write_req.targets = vec!["src/app.rs".to_string()];
+
+        let mut push_req = SecurityRequest::new("hook", "claude");
+        push_req.tool = Some("Bash".to_string());
+        push_req.targets = vec!["git push origin main".to_string()];
+
+        let mut rm_req = SecurityRequest::new("hook", "claude");
+        rm_req.tool = Some("Bash".to_string());
+        rm_req.targets = vec!["rm -rf /".to_string()];
+
+        // L0: allows Read, blocks Write.
+        let c0 = make_cfg(AutonomyLevel::L0);
+        assert_eq!(
+            evaluate(&c0, &compiled, &pol, &read_req).action,
+            Action::Allow
+        );
+        let ev0 = evaluate(&c0, &compiled, &pol, &write_req);
+        assert_eq!(ev0.action, Action::Block);
+        assert_eq!(ev0.rule.as_deref(), Some("autonomy-l0-readonly"));
+
+        // L1: allows Read, escalates Write to Ask.
+        let c1 = make_cfg(AutonomyLevel::L1);
+        assert_eq!(
+            evaluate(&c1, &compiled, &pol, &read_req).action,
+            Action::Allow
+        );
+        let ev1 = evaluate(&c1, &compiled, &pol, &write_req);
+        assert_eq!(ev1.action, Action::Ask);
+        assert_eq!(ev1.rule.as_deref(), Some("autonomy-l1-supervised"));
+
+        // L3: relaxes ordinary `ask-push` to Allow, but NEVER relaxes `block-rm`.
+        let c3 = make_cfg(AutonomyLevel::L3);
+        assert_eq!(
+            evaluate(&c3, &compiled, &pol, &push_req).action,
+            Action::Allow
+        );
+        assert_eq!(
+            evaluate(&c3, &compiled, &pol, &rm_req).action,
+            Action::Block
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

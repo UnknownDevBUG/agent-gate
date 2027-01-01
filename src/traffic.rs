@@ -49,16 +49,30 @@ impl TrafficRecord {
             .saturating_add(self.output_tokens)
             .saturating_add(self.cache_tokens)
     }
+
+    /// Estimated USD spend for this call based on provider/model token rates (OWASP ASI10).
+    pub fn usd_cost(&self) -> f64 {
+        crate::proxy::usage::estimate_usd_cost(
+            &self.provider,
+            &self.model,
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_tokens,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct WindowTotals {
     pub calls_1h: usize,
     pub tokens_1h: u64,
+    pub usd_1h: f64,
     pub calls_24h: usize,
     pub tokens_24h: u64,
+    pub usd_24h: f64,
     pub calls_7d: usize,
     pub tokens_7d: u64,
+    pub usd_7d: f64,
     pub bg_calls_24h: usize,
     pub bg_tokens_24h: u64,
 }
@@ -175,13 +189,16 @@ pub fn summarize_windows(records: &[TrafficRecord], now: u64) -> WindowTotals {
     let mut totals = WindowTotals::default();
     for r in records {
         let tok = r.total_tokens();
+        let cost = r.usd_cost();
         if r.ts >= c_1h {
             totals.calls_1h += 1;
             totals.tokens_1h = totals.tokens_1h.saturating_add(tok);
+            totals.usd_1h += cost;
         }
         if r.ts >= c_24h {
             totals.calls_24h += 1;
             totals.tokens_24h = totals.tokens_24h.saturating_add(tok);
+            totals.usd_24h += cost;
             if r.background {
                 totals.bg_calls_24h += 1;
                 totals.bg_tokens_24h = totals.bg_tokens_24h.saturating_add(tok);
@@ -190,6 +207,7 @@ pub fn summarize_windows(records: &[TrafficRecord], now: u64) -> WindowTotals {
         if r.ts >= c_7d {
             totals.calls_7d += 1;
             totals.tokens_7d = totals.tokens_7d.saturating_add(tok);
+            totals.usd_7d += cost;
         }
     }
     totals

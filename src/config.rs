@@ -14,6 +14,7 @@ const KNOWN_TOP_KEYS: &[&str] = &[
     "version",
     "extends",
     "mode",
+    "autonomy",
     "self_protect",
     "workspace_only",
     "circuit_breaker",
@@ -151,6 +152,12 @@ pub struct TrafficConfig {
     pub hourly_token_limit: u64,
     /// Hard 24-hour token ceiling for `agent-gate proxy` (`0` disables limit).
     pub daily_token_limit: u64,
+    /// Hard hourly USD spend cap for `agent-gate proxy` (`0.0` disables limit, OWASP ASI10).
+    #[serde(default)]
+    pub hourly_usd_limit: f64,
+    /// Hard 24-hour USD spend cap for `agent-gate proxy` (`0.0` disables limit, OWASP ASI10).
+    #[serde(default)]
+    pub daily_usd_limit: f64,
     /// Block outbound proxy requests whose body contains live API keys or private keys (HTTP 403).
     #[serde(default = "default_true")]
     pub block_secrets: bool,
@@ -169,6 +176,8 @@ impl Default for TrafficConfig {
             idle_mins: 5,
             hourly_token_limit: 0,
             daily_token_limit: 0,
+            hourly_usd_limit: 0.0,
+            daily_usd_limit: 0.0,
             block_secrets: true,
             allowed_hosts: Vec::new(),
         }
@@ -322,6 +331,11 @@ pub struct Config {
     pub extends: Option<PathBuf>,
     #[serde(default)]
     pub mode: Mode,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::security::AutonomyLevel::is_default"
+    )]
+    pub autonomy: crate::security::AutonomyLevel,
     /// Block agent attempts to tamper with agent-gate policy, hook configs, or audit logs.
     #[serde(default = "default_self_protect")]
     pub self_protect: bool,
@@ -480,6 +494,7 @@ impl Default for Config {
             version: Some(CURRENT_SCHEMA_VERSION),
             extends: None,
             mode: Mode::Enforce,
+            autonomy: crate::security::AutonomyLevel::L2,
             self_protect: default_self_protect(),
             workspace_only: false,
             circuit_breaker: CircuitBreakerConfig::default(),
@@ -588,6 +603,11 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
         version: child.version.or(parent.version),
         extends: child.extends,
         mode: if has("mode") { child.mode } else { parent.mode },
+        autonomy: if has("autonomy") {
+            child.autonomy
+        } else {
+            parent.autonomy
+        },
         self_protect: if has("self_protect") {
             child.self_protect
         } else {

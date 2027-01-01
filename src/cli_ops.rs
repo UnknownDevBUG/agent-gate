@@ -176,3 +176,148 @@ pub(crate) fn run_audit_verify(
         Ok(ExitCode::from(1))
     }
 }
+
+/// Inspect or update the 4-tier Autonomy Dial (`l0`-`l3`) in `agent-gate.yaml` (lock-safe).
+pub fn run_autonomy(policy_path: &Path, level: Option<&str>) -> Result<ExitCode> {
+    let resolved = audit::resolve_path(policy_path);
+    let cfg = crate::load_config(&resolved)?;
+    let Some(raw) = level.filter(|s| !s.eq_ignore_ascii_case("status")) else {
+        println!(
+            "autonomy: {} ({})\npolicy:   {}",
+            cfg.autonomy.as_str(),
+            cfg.autonomy.description(),
+            resolved.display()
+        );
+        return Ok(ExitCode::SUCCESS);
+    };
+    let Some(target) = crate::security::AutonomyLevel::parse_str(raw) else {
+        anyhow::bail!("unknown autonomy level '{raw}' (expected l0, l1, l2, l3, or status)");
+    };
+    if crate::lock::is_locked(&resolved) {
+        anyhow::bail!(
+            "policy file {} is OS-locked: run `agent-gate unlock` before changing autonomy",
+            resolved.display()
+        );
+    }
+    let content = std::fs::read_to_string(&resolved)
+        .with_context(|| format!("cannot read {}", resolved.display()))?;
+    let mut replaced = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if !replaced && trimmed.starts_with("autonomy:") && line.len() == trimmed.len() {
+            lines.push(format!("autonomy: {}", target.as_str()));
+            replaced = true;
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    if !replaced {
+        let insert_at = lines
+            .iter()
+            .position(|l| l.starts_with("mode:"))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        lines.insert(insert_at, format!("autonomy: {}", target.as_str()));
+    }
+    let mut out = lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    let tmp = resolved.with_extension("yaml.tmp");
+    std::fs::write(&tmp, &out).with_context(|| format!("cannot write {}", tmp.display()))?;
+    std::fs::rename(&tmp, &resolved)
+        .with_context(|| format!("cannot replace {}", resolved.display()))?;
+    println!(
+        "agent-gate: autonomy set to {} ({}) in {}",
+        target.as_str(),
+        target.description(),
+        resolved.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Restore default Unix SIGPIPE behavior so piping into `head`/`jq` exits cleanly without panic.
+#[cfg(unix)]
+pub fn reset_sigpipe() {
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    unsafe {
+        let _ = signal(SIGPIPE, SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn reset_sigpipe() {}
+
+pub fn evaluate_command(
+    config: &crate::config::Config,
+    compiled: &crate::policy::CompiledPolicy,
+    policy_path: &Path,
+    command: &str,
+    tool_name: Option<&str>,
+) -> crate::policy::Evaluation {
+    let mut req = crate::security::SecurityRequest::new("eval", "cli");
+    req.tool = tool_name.map(str::to_string);
+    req.command = Some(command.to_string());
+    req.targets = vec![command.to_string()];
+    crate::security::evaluate(config, compiled, policy_path, &req)
+}
+
+pub fn run_proxy_cmd(
+    policy_path: &Path,
+    host: String,
+    port: u16,
+    upstream: Option<String>,
+    agent: Option<String>,
+) -> Result<ExitCode> {
+    let cfg = crate::load_config(policy_path).unwrap_or_default();
+    crate::proxy::run(
+        policy_path,
+        &cfg,
+        crate::proxy::ProxyOptions {
+            host,
+            port,
+            upstream,
+            agent,
+            broker: None,
+        },
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_sandbox_cmd(
+    policy_path: &Path,
+    no_net: bool,
+    allow_host: Vec<String>,
+    allow_write: Vec<PathBuf>,
+    dry_run: bool,
+    command: &[String],
+) -> Result<ExitCode> {
+    let cfg = if policy_path.exists() {
+        crate::load_config(policy_path)?
+    } else {
+        crate::config::Config::default()
+    };
+    let mut allow_hosts = if no_net {
+        Vec::new()
+    } else {
+        cfg.sandbox.allow_hosts
+    };
+    allow_hosts.extend(allow_host);
+    crate::sandbox::run(
+        policy_path,
+        &crate::sandbox::SandboxOptions {
+            no_net,
+            dry_run,
+            allow_write,
+            deny_read: cfg.sandbox.deny_read,
+            allow_hosts,
+            audit_path: cfg.audit.path,
+        },
+        command,
+    )
+}

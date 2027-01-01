@@ -2277,3 +2277,107 @@ fn shield_enable_intercepts_ai_via_symlink_and_disable_cleans_up() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn autonomy_dial_cli_and_undo_snapshot_rollback_roundtrip() {
+    let dir = temp_dir("autonomy-undo");
+    let ws = dir.join("workspace");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("app.rs"), "fn ok() {}\n").unwrap();
+    let policy = dir.join("agent-gate.yaml");
+    fs::write(
+        &policy,
+        format!(
+            "version: 1\nmode: enforce\nself_protect: true\naudit:\n  path: {}\nrules:\n  - name: ask-push\n    pattern: '(?i)\\bgit\\s+push\\b'\n    action: ask\n",
+            dir.join("audit.jsonl").display()
+        ),
+    )
+    .unwrap();
+
+    let set_l0 = Command::new(bin())
+        .args(["--policy", policy.to_str().unwrap(), "autonomy", "l0"])
+        .output()
+        .unwrap();
+    assert!(
+        set_l0.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&set_l0.stderr)
+    );
+
+    let write_eval = Command::new(bin())
+        .args([
+            "--policy",
+            policy.to_str().unwrap(),
+            "eval",
+            "--tool",
+            "Write",
+            "app.rs",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(write_eval.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&write_eval.stdout).contains("autonomy-l0-readonly"));
+
+    let set_l3 = Command::new(bin())
+        .args(["--policy", policy.to_str().unwrap(), "autonomy", "l3"])
+        .output()
+        .unwrap();
+    assert!(set_l3.status.success());
+    let push_eval = Command::new(bin())
+        .args([
+            "--policy",
+            policy.to_str().unwrap(),
+            "eval",
+            "git push origin main",
+        ])
+        .output()
+        .unwrap();
+    assert!(push_eval.status.success());
+
+    let save = Command::new(bin())
+        .env("HOME", &dir)
+        .args([
+            "undo",
+            "save",
+            "--dir",
+            ws.to_str().unwrap(),
+            "--label",
+            "pre-ai",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        save.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+
+    fs::write(ws.join("app.rs"), "CORRUPTED").unwrap();
+    fs::write(ws.join("extra.tmp"), "unwanted").unwrap();
+
+    let list = Command::new(bin())
+        .env("HOME", &dir)
+        .args(["undo", "list", "--dir", ws.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(list.status.success());
+    assert!(String::from_utf8_lossy(&list.stdout).contains("pre-ai"));
+
+    let restore = Command::new(bin())
+        .env("HOME", &dir)
+        .args(["undo", "restore", "--dir", ws.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        restore.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&restore.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("app.rs")).unwrap(),
+        "fn ok() {}\n"
+    );
+    assert!(!ws.join("extra.tmp").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}

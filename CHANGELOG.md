@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **4-Tier Autonomy Dial (`agent-gate autonomy l0|l1|l2|l3|status`, `src/security.rs`, `src/cli_ops.rs`, #28, OWASP `ASI08`/`ASI10`):**
+  - Adds lock-safe `autonomy:` policy levels: `l0` (read-only: blocks writes, edits, and mutating commands), `l1` (supervised: escalates non-read-only actions from `allow` to `ask`), `l2` (guarded default: unchanged standard policy), and `l3` (autonomous: relaxes ordinary policy `ask` rules while preserving all `block` rules, `self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, session taint, and cost caps).
+- **Hard USD Cost Cap (`traffic.hourly_usd_limit` / `traffic.daily_usd_limit`, `src/proxy/usage.rs`, `src/proxy/mod.rs`, #28, OWASP `ASI10`):**
+  - Estimates per-request USD spend across Anthropic, OpenAI, Gemini, DeepSeek, and local Ollama (`$0`) models, returns `HTTP 429 Too Many Requests` (`proxy-cost-cap`) and writes an audit record when hourly or 24-hour USD limits are exceeded (failing closed on negative or NaN values).
+- **Workspace Snapshot & Rollback (`agent-gate undo save|list|restore`, `src/undo.rs`, #28, OWASP `ASI08`):**
+  - Captures deduplicated SHA-256 workspace snapshots under `~/.local/share/agent-gate/snapshots/` without polluting git history, previews diffs with `--dry-run`, verifies every blob SHA-256 before restore, and blocks symlinks and path traversal.
+
 ## [2.0.1] - 2027-01-01
 
 ### Added

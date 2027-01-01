@@ -39,7 +39,7 @@ cargo test --features ast
 
 | File | Purpose |
 | --- | --- |
-| `src/main.rs` | CLI (clap) entrypoint, multi-call `argv[0]` shim dispatch, and command dispatch (`30` subcommands) |
+| `src/main.rs` | CLI (clap) entrypoint, multi-call `argv[0]` shim dispatch, and command dispatch (`32` subcommands) |
 | `src/cli_ops.rs` | CLI command handlers (`hook`, `eval`, `check`, `init`, `logs`, `show-config`, `allow`, `report`) |
 | `src/security.rs` | central fail-closed evaluation pipeline (`self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, policy, session taint) |
 | `src/taint.rs` | cross-turn file-locked TTL session taint tracker (`UNTRUSTED_INPUT`, `SENSITIVE_READ`, Lethal Trifecta) |
@@ -87,6 +87,7 @@ cargo test --features ast
 | `src/tui.rs` | Live Monitor event loop and Guard tab |
 | `src/tui_report.rs` | Live Monitor Report tab (Posture Grade, OWASP summary, in-TUI export) |
 | `src/tui_views.rs` | Live Monitor Tokens & Traffic tab, Settings tab, and Help & About overlay |
+| `src/undo.rs` | lightweight SHA-256 content-addressed workspace snapshots and rollback (`agent-gate undo`, `ASI08`) |
 
 ## Branch Protection & Review
 

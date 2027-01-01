@@ -590,3 +590,58 @@ fn ephemeral_proxy_enforces_dlp_builds_env_and_closes_port_on_stop() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn hard_usd_cost_cap_blocks_when_hourly_or_daily_spend_exceeded() {
+    let dir = std::env::temp_dir().join(format!(
+        "agent-gate-usd-cap-{}-{}",
+        audit::now_unix(),
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traffic_path = dir.join("traffic.jsonl");
+    let now = audit::now_unix();
+    let mut cfg = TrafficConfig {
+        path: traffic_path.clone(),
+        hourly_usd_limit: 1.0,
+        daily_usd_limit: 5.0,
+        ..Default::default()
+    };
+
+    // 100k input + 100k output on claude-sonnet (~$0.30 + $1.50 = $1.80) exceeds $1.00/hr cap.
+    traffic::append(
+        &cfg,
+        &TrafficRecord {
+            ts: now,
+            source: "proxy".to_string(),
+            agent: "claude".to_string(),
+            provider: "anthropic".to_string(),
+            model: "claude-sonnet-4-6".to_string(),
+            endpoint: "/v1/messages".to_string(),
+            status: 200,
+            input_tokens: 100_000,
+            output_tokens: 100_000,
+            cache_tokens: 0,
+            latency_ms: 100,
+            bytes: 1024,
+            background: false,
+        },
+    )
+    .unwrap();
+
+    let hourly_hit = check_token_budget(&cfg, now).expect("expected hourly USD cap trip");
+    assert!(
+        hourly_hit.contains("hourly USD cost cap exceeded"),
+        "{hourly_hit}"
+    );
+
+    assert_eq!(
+        usage::estimate_usd_cost("ollama", "llama3.3", 500_000, 500_000, 0),
+        0.0
+    );
+
+    cfg.hourly_usd_limit = -1.0;
+    assert!(check_token_budget(&cfg, now).is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

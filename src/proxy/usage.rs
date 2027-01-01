@@ -66,9 +66,45 @@ impl SseUsageAccumulator {
     }
 }
 
-/// Enforce optional hourly/daily token ceilings before forwarding an API call upstream.
+/// Deterministic USD cost estimator per 1M tokens (local/Ollama = $0; unknown cloud uses $3/$15).
+pub fn estimate_usd_cost(provider: &str, model: &str, input: u64, output: u64, cache: u64) -> f64 {
+    let (p, m) = (provider.to_ascii_lowercase(), model.to_ascii_lowercase());
+    if p == "ollama" || m.contains("ollama") || m.contains("local") || m.contains("llama") {
+        return 0.0;
+    }
+    let (in_r, out_r, c_r) = match () {
+        _ if m.contains("opus") => (15.0, 75.0, 1.5),
+        _ if m.contains("sonnet") => (3.0, 15.0, 0.3),
+        _ if m.contains("haiku") => (0.8, 4.0, 0.08),
+        _ if m.contains("gpt-4o-mini") || m.contains("o3-mini") || m.contains("o4-mini") => {
+            (0.6, 2.4, 0.15)
+        }
+        _ if m.contains("gpt-5")
+            || m.contains("gpt-4o")
+            || m.contains("o1")
+            || m.contains("o3") =>
+        {
+            (2.5, 10.0, 0.625)
+        }
+        _ if m.contains("gemini") && m.contains("flash") => (0.15, 0.6, 0.04),
+        _ if m.contains("gemini") => (1.25, 10.0, 0.31),
+        _ if m.contains("deepseek") => (0.27, 1.1, 0.07),
+        _ => (3.0, 15.0, 0.3),
+    };
+    (input as f64 * in_r + output as f64 * out_r + cache as f64 * c_r) / 1_000_000.0
+}
+
+/// Enforce optional hourly/daily token and USD cost ceilings (OWASP ASI10) before forwarding upstream.
 pub fn check_token_budget(cfg: &TrafficConfig, now: u64) -> Option<String> {
-    if cfg.hourly_token_limit == 0 && cfg.daily_token_limit == 0 {
+    if cfg.hourly_usd_limit.is_nan()
+        || cfg.daily_usd_limit.is_nan()
+        || cfg.hourly_usd_limit < 0.0
+        || cfg.daily_usd_limit < 0.0
+    {
+        return Some("invalid negative or NaN USD cost limit (blocking fail-closed)".to_string());
+    }
+    let has_usd_cap = cfg.hourly_usd_limit > 0.0 || cfg.daily_usd_limit > 0.0;
+    if cfg.hourly_token_limit == 0 && cfg.daily_token_limit == 0 && !has_usd_cap {
         return None;
     }
     let records = traffic::load_jsonl(&audit::resolve_path(&cfg.path));
@@ -83,6 +119,18 @@ pub fn check_token_budget(cfg: &TrafficConfig, now: u64) -> Option<String> {
         return Some(format!(
             "daily token budget exceeded ({} / {} tokens in last 24h)",
             w.tokens_24h, cfg.daily_token_limit
+        ));
+    }
+    if cfg.hourly_usd_limit > 0.0 && w.usd_1h >= cfg.hourly_usd_limit {
+        return Some(format!(
+            "hourly USD cost cap exceeded (${:.4} / ${:.2} in last 1h)",
+            w.usd_1h, cfg.hourly_usd_limit
+        ));
+    }
+    if cfg.daily_usd_limit > 0.0 && w.usd_24h >= cfg.daily_usd_limit {
+        return Some(format!(
+            "daily USD cost cap exceeded (${:.4} / ${:.2} in last 24h)",
+            w.usd_24h, cfg.daily_usd_limit
         ));
     }
     None

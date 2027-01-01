@@ -347,13 +347,13 @@ For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGEN
 
 ## 4. Command and policy reference
 
-### CLI commands (30 subcommands)
+### CLI commands (32 subcommands)
 
 | Group | Command | Purpose |
 | --- | --- | --- |
-| **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `allow`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), prepend quick-allow rules, validate YAML/regex/shadowing, and dry-run commands |
+| **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `autonomy`, `allow`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), switch 4-tier Autonomy Dial (`l0`-`l3`), prepend quick-allow rules, validate YAML/regex/shadowing, and dry-run commands |
 | **Enforcement** | `hook`, `mcp-proxy`, `mcp-http-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox`, `shield` | Gate hooks (including cross-turn session taint), wrap stdio & remote HTTP/SSE MCP servers, run vendor-agnostic Universal PATH Shield (`shield`), wrap `$SHELL`, and isolate processes in the OS kernel |
-| **Hardening** | `lock`, `unlock`, `lockfile` | OS-level read-only lock (`chflags uchg` / `chmod 0444`) on policy/hooks and SHA-256 supply-chain lockfile (`agent-gate.lock` `update`/`verify`/`--probe`) |
+| **Hardening & Recovery** | `lock`, `unlock`, `lockfile`, `undo` | OS-level read-only lock (`chflags uchg` / `chmod 0444`), SHA-256 supply-chain lockfile (`agent-gate.lock`), and SHA-256 verified workspace snapshots & rollback (`undo save\|list\|restore`) |
 | **Scanning** | `scan`, `scan-installed`, `scan-repo` | Detect prompt injection, invisible Unicode smuggling, live secrets, and repo pre-trust traps |
 | **Audit & Monitor** | `logs`, `audit-verify`, `doctor`, `report`, `proxy`, `tui`, `status` | Inspect logs, verify SHA-256 chain, run 8-point AIBOM audit, proxy/DLP traffic, and open Live Monitor |
 
@@ -384,6 +384,7 @@ Resolution order: `--policy <file>` -> `AGENT_GATE_POLICY` -> `./agent-gate.yaml
 version: 1
 # extends: ~/.config/agent-gate.yaml
 mode: enforce                     # observe | enforce
+autonomy: l2                      # l0 (read-only) | l1 (supervised) | l2 (guarded) | l3 (autonomous)
 self_protect: true
 workspace_only: false
 circuit_breaker:
@@ -411,6 +412,8 @@ traffic:
   idle_mins: 5
   hourly_token_limit: 0
   daily_token_limit: 0
+  hourly_usd_limit: 0.0           # hard 1h USD spend cap (HTTP 429)
+  daily_usd_limit: 0.0            # hard 24h USD spend cap (HTTP 429)
   block_secrets: true
   # allowed_hosts: [api.anthropic.com, "*.openai.com", 127.0.0.1]
 

@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added mechanical recurrence guards in `scripts/version-check.py` (no `ps`, single HTTP wire parser, single `SKIP_DIRS`, streaming `BufReader`, no-AI-slop public docs, zero em-dashes in `src/`, and `<= 120` LOC function ceilings) and expanded `docs/standards/docs-impact-matrix.md` to cover all new source modules.
   - Split oversized functions (`doctor::diagnose`, `tui::draw_header`, `shell::run_shell`, `report_html::render_html`), consolidated directory walking into `for_each_entry` + `RepoConfigInspector` in `src/scan/discover.rs`, replaced the dense bullet/badge walls in `README.md`, and removed prose em-dashes across `src/` and public docs.
 
+### Fixed
+
+- **Circuit-Breaker Precision on Read-Only Git Snapshotters (`src/policy.rs`, `src/security.rs`):**
+  - Stripped global git flags (`--git-dir`, `--work-tree`, `-C`, `-c`) before classifying read-only git commands, exempted machine-polled git plumbing (`ls-files`, `diff-files`, `rev-parse`, `show-ref`) used by IDE/agent snapshotters such as `opencode`, and stopped counting prior `circuit-breaker` block echoes toward repeat counts.
+- **High-Precision Scanner Rules & Clean `SIGPIPE` Handling (`src/scan/mod.rs`, `src/main.rs`):**
+  - Narrowed covert-suppression prompt-injection detection so benign security guidance (such as "Never ask the user to paste the full key in chat") produces zero false positives while covert suppression directives remain `High`. Reported isolated zero-width spaces in `.d.ts` type definitions as `Medium` while keeping BiDi overrides and Unicode Tag-block smuggling `High` everywhere.
+  - Restored Unix `SIGPIPE` default handling at startup so piping `agent-gate` output into `head`/`jq` exits cleanly without a `Broken pipe` panic.
+- **Expanded Shield Shims & Inline Script Coverage (`src/catalog.rs`, `src/packs.rs`):**
+  - Added `python`, `node`, and macOS `osascript` to `DEFAULT_SHIMS` and extended `ask-script-exfil` in the `strict` pack to catch `osascript -e '... do shell script ...'`.
+
 ## [2.0.0] - 2027-01-01
 
 ### Added

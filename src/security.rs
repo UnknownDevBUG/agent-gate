@@ -173,6 +173,93 @@ pub fn evaluate(
     crate::taint::evaluate_and_record(config, &audit_path, req, &candidates, base_eval)
 }
 
+/// Extract the git subcommand after stripping global flags (`-C`, `--git-dir`, `--work-tree`, `-c`).
+fn git_subcommand(command: &str) -> Option<&str> {
+    let trimmed = command.trim();
+    if trimmed.contains(['|', ';', '&', '>', '<', '`']) || trimmed.contains("$(") {
+        return None;
+    }
+    let mut it = trimmed.split_whitespace();
+    let first = it.next()?;
+    if Path::new(first)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(first)
+        != "git"
+    {
+        return None;
+    }
+    while let Some(tok) = it.next() {
+        if matches!(
+            tok,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace"
+        ) {
+            it.next()?;
+            continue;
+        }
+        if tok.starts_with("--git-dir=")
+            || tok.starts_with("--work-tree=")
+            || tok.starts_with("--namespace=")
+            || matches!(
+                tok,
+                "--no-pager" | "--bare" | "--no-optional-locks" | "--literal-pathspecs"
+            )
+        {
+            continue;
+        }
+        return Some(tok);
+    }
+    None
+}
+
+/// Exempt read-only git plumbing commands polled rapidly by IDE/agent snapshotters (e.g. `opencode`).
+pub(crate) fn is_git_plumbing_poll(command: &str) -> bool {
+    matches!(
+        git_subcommand(command),
+        Some(
+            "ls-files"
+                | "diff-files"
+                | "diff-index"
+                | "rev-parse"
+                | "show-ref"
+                | "for-each-ref"
+                | "symbolic-ref"
+                | "--version"
+        )
+    )
+}
+
+/// Give 3x circuit-breaker headroom to common read-only inspection and test commands.
+pub(crate) fn is_benign_inspection_cmd(command: &str) -> bool {
+    if matches!(
+        git_subcommand(command),
+        Some("status" | "diff" | "log" | "branch")
+    ) {
+        return true;
+    }
+    let trimmed = command.trim();
+    if trimmed.contains(['|', ';', '&', '>', '<', '`']) || trimmed.contains("$(") {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "cargo test",
+        "cargo check",
+        "cargo clippy",
+        "pytest",
+        "npm test",
+        "pnpm test",
+        "go test",
+        "pwd",
+        "ls",
+    ];
+    PREFIXES.iter().any(|p| {
+        trimmed == *p
+            || trimmed
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

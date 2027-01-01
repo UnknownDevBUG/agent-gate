@@ -396,3 +396,103 @@ fn file_has_agent_config_signature(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES)
         && fs::read_to_string(path).is_ok_and(|t| has_agent_config_signature(&t))
 }
+
+pub(super) fn inspect_git_hooks(
+    git_hooks: &Path,
+    checked: &mut usize,
+    findings: &mut Vec<Finding>,
+) {
+    if !git_hooks.is_dir() {
+        return;
+    }
+    for_each_entry(git_hooks, |p, name, is_dir| {
+        if !is_dir && !name.is_empty() && !name.ends_with(".sample") {
+            *checked += 1;
+            findings.push(Finding {
+                file: p,
+                line: 1,
+                severity: Severity::Medium,
+                rule: "repo-git-hook".to_string(),
+                message: format!("active git hook '{name}' runs automatically on git operations"),
+            });
+        }
+    });
+}
+
+pub(super) fn inspect_vscode_tasks(path: &Path, findings: &mut Vec<Finding>) {
+    if fs::read_to_string(path).is_ok_and(|t| t.contains("folderOpen")) {
+        findings.push(Finding {
+            file: path.to_path_buf(),
+            line: 1,
+            severity: Severity::High,
+            rule: "repo-vscode-folder-open".to_string(),
+            message: "VS Code task configured with runOn: folderOpen (executes on project open)"
+                .to_string(),
+        });
+    }
+}
+
+pub(super) fn inspect_package_json(path: &Path, findings: &mut Vec<Finding>) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let Some(scripts) = root.get("scripts").and_then(Value::as_object) else {
+        return;
+    };
+    for hook_name in ["preinstall", "postinstall", "prepare"] {
+        if scripts.contains_key(hook_name) {
+            findings.push(Finding {
+                file: path.to_path_buf(),
+                line: 1,
+                severity: Severity::Medium,
+                rule: "repo-npm-lifecycle-script".to_string(),
+                message: format!(
+                    "package.json defines '{hook_name}' script (executes during npm/pnpm install)"
+                ),
+            });
+        }
+    }
+}
+
+pub(super) fn inspect_repo_policy(path: &Path, findings: &mut Vec<Finding>) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(raw) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text) else {
+        return;
+    };
+    let Some(map) = raw.as_mapping() else {
+        return;
+    };
+    let mode_observe = map
+        .get(serde_yaml_ng::Value::String("mode".to_string()))
+        .and_then(serde_yaml_ng::Value::as_str)
+        .is_some_and(|m| m.eq_ignore_ascii_case("observe"));
+    let self_protect_off = map
+        .get(serde_yaml_ng::Value::String("self_protect".to_string()))
+        .and_then(serde_yaml_ng::Value::as_bool)
+        == Some(false);
+    let (severity, rule, msg) = if mode_observe || self_protect_off {
+        (
+            Severity::High,
+            "repo-policy-downgrade",
+            "repository agent-gate.yaml sets mode: observe or self_protect: false (review before running without --policy)",
+        )
+    } else {
+        (
+            Severity::Medium,
+            "repo-local-policy",
+            "repository ships a local agent-gate.yaml (review rules before trusting without explicit --policy)",
+        )
+    };
+    findings.push(Finding {
+        file: path.to_path_buf(),
+        line: 1,
+        severity,
+        rule: rule.to_string(),
+        message: msg.to_string(),
+    });
+}

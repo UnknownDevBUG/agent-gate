@@ -140,7 +140,7 @@ rules:
     reason: destructive local git operation
 
   - name: ask-script-exfil
-    pattern: '(?i)\b(python3?|node|ruby|perl)\b[^\n]*\s-(c|e)\s[^\n]*(urllib|requests|http\.client|socket|fetch\(|net/http|subprocess|os\.system|os\.popen|shutil\.rmtree|child_process|execSync|\.env\b|\.ssh)'
+    pattern: '(?i)(\b(python3?|node|ruby|perl)\b[^\n]*\s-(c|e)\s[^\n]*(urllib|requests|http\.client|socket|fetch\(|net/http|subprocess|os\.system|os\.popen|shutil\.rmtree|child_process|execSync|\.env\b|\.ssh)|\bosascript\b[^\n]*\s-e\s[^\n]*do\s+shell\s+script)'
     action: ask
     reason: inline script accessing network, shell execution, destructive fs, or credential files
 

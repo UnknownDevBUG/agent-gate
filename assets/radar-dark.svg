@@ -39,7 +39,7 @@
 <text x="551.4" y="403.4" text-anchor="start" class="lbl" fill="#e6edf3">CLI Surface</text>
 <text x="551.4" y="418.4" text-anchor="start" class="val" fill="#8b949e">25 -&gt; 30 subcommands</text>
 <text x="410.0" y="474.0" text-anchor="middle" class="lbl" fill="#e6edf3">Test Suite</text>
-<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#8b949e">115 -&gt; 155 passing</text>
+<text x="410.0" y="489.0" text-anchor="middle" class="val" fill="#8b949e">115 -&gt; 156 passing</text>
 <text x="268.6" y="403.4" text-anchor="end" class="lbl" fill="#e6edf3">Modular Hygiene</text>
 <text x="268.6" y="418.4" text-anchor="end" class="val" fill="#8b949e">36/47 files &lt;=500 LOC</text>
 <text x="214.0" y="270.0" text-anchor="end" class="lbl" fill="#e6edf3">10 MB Peak RSS</text>

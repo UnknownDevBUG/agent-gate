@@ -355,7 +355,7 @@ enum Command {
     Shield {
         /// Action: enable, disable, or status
         action: String,
-        /// Optional comma-separated command list to shim (default: rm,git,curl,wget,ssh,scp,nc,chmod,chown,sudo,sh,bash,zsh,python3)
+        /// Optional comma-separated command list to shim (default: rm,git,curl,wget,ssh,scp,nc,chmod,chown,sudo,sh,bash,zsh,python,python3,node[,osascript])
         #[arg(long)]
         cmds: Option<String>,
     },
@@ -368,6 +368,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    reset_sigpipe();
     if let Some(shim_cmd) = shield::invoked_shim_name() {
         return shield::dispatch(&shim_cmd);
     }
@@ -385,6 +386,22 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// Restore default Unix SIGPIPE behavior so piping into `head`/`jq` exits cleanly without panic.
+#[cfg(unix)]
+fn reset_sigpipe() {
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    unsafe {
+        let _ = signal(SIGPIPE, SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+fn reset_sigpipe() {}
 
 fn resolve_policy_path(explicit: Option<PathBuf>, prefer_global: bool) -> PathBuf {
     if let Some(path) = explicit {

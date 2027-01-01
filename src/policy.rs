@@ -423,10 +423,10 @@ pub fn check_circuit_breaker(
     if cfg.max_repeats == 0 || cfg.window_secs == 0 || command.trim().is_empty() {
         return None;
     }
-    if is_iterative_file_tool(tool_name) {
+    if is_iterative_file_tool(tool_name) || crate::security::is_git_plumbing_poll(command) {
         return None;
     }
-    let threshold = if is_benign_inspection_cmd(command) {
+    let threshold = if crate::security::is_benign_inspection_cmd(command) {
         cfg.max_repeats.saturating_mul(3) as usize
     } else {
         cfg.max_repeats as usize
@@ -441,6 +441,7 @@ pub fn check_circuit_breaker(
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|v| v.get("ts").and_then(Value::as_u64).unwrap_or(0) >= cutoff)
         .filter(|v| v.get("source").and_then(Value::as_str) != Some("post-hook"))
+        .filter(|v| v.get("rule").and_then(Value::as_str) != Some("circuit-breaker"))
         .filter(|v| !is_iterative_file_tool(v.get("tool").and_then(Value::as_str)))
         .filter(|v| v.get("command").and_then(Value::as_str) == Some(target.as_str()))
         .count();
@@ -478,34 +479,6 @@ fn is_iterative_file_tool(tool_name: Option<&str>) -> bool {
             | "find_by_name"
             | "grep_search"
     )
-}
-
-fn is_benign_inspection_cmd(command: &str) -> bool {
-    let trimmed = command.trim();
-    if trimmed.contains(['|', ';', '&', '>', '<', '`']) || trimmed.contains("$(") {
-        return false;
-    }
-    const PREFIXES: &[&str] = &[
-        "git status",
-        "git diff",
-        "git log",
-        "git branch",
-        "cargo test",
-        "cargo check",
-        "cargo clippy",
-        "pytest",
-        "npm test",
-        "pnpm test",
-        "go test",
-        "pwd",
-        "ls",
-    ];
-    PREFIXES.iter().any(|p| {
-        trimmed == *p
-            || trimmed
-                .strip_prefix(p)
-                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-    })
 }
 
 /// Non-fatal policy hygiene warnings for `agent-gate check` and `agent-gate doctor`.
@@ -840,6 +813,53 @@ mod tests {
             .unwrap();
         }
         assert!(check_circuit_breaker("git status", Some("Bash"), &audit_path, &cb).is_some());
+
+        // IDE/agent read-only git plumbing snapshot polling (e.g. `opencode`) never trips breaker.
+        let poll = "git --git-dir /tmp/snap --work-tree /repo ls-files --others -z";
+        for _ in 0..10 {
+            audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: audit::now_unix(),
+                    action: "allow".to_string(),
+                    mode: "enforce".to_string(),
+                    request_id: None,
+                    source: Some("shield".to_string()),
+                    agent: Some("opencode-v2".to_string()),
+                    tool: Some("git".to_string()),
+                    latency_ms: Some(1),
+                    rule: None,
+                    reason: None,
+                    command: Some(poll.to_string()),
+                },
+            )
+            .unwrap();
+        }
+        assert!(check_circuit_breaker(poll, Some("git"), &audit_path, &cb).is_none());
+
+        // Prior `circuit-breaker` block echoes do not count toward repeat thresholds.
+        for _ in 0..6 {
+            audit::append(
+                &audit_cfg,
+                &audit::Record {
+                    ts: audit::now_unix(),
+                    action: "block".to_string(),
+                    mode: "enforce".to_string(),
+                    request_id: None,
+                    source: Some("shield".to_string()),
+                    agent: Some("opencode-v2".to_string()),
+                    tool: Some("git".to_string()),
+                    latency_ms: Some(1),
+                    rule: Some("circuit-breaker".to_string()),
+                    reason: Some("loop".to_string()),
+                    command: Some("git commit -m retry".to_string()),
+                },
+            )
+            .unwrap();
+        }
+        assert!(
+            check_circuit_breaker("git commit -m retry", Some("git"), &audit_path, &cb).is_none()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

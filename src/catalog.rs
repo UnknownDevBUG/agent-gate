@@ -72,9 +72,31 @@ pub const WORKSPACE_MCP_FILES: &[&str] = &[
 ];
 
 /// Default commands shimmed by `agent-gate shield enable` (overridable via `--cmds`).
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SHIMS: &[&str] = &[
+    "rm",
+    "git",
+    "curl",
+    "wget",
+    "ssh",
+    "scp",
+    "nc",
+    "chmod",
+    "chown",
+    "sudo",
+    "sh",
+    "bash",
+    "zsh",
+    "python",
+    "python3",
+    "node",
+    "osascript",
+];
+
+#[cfg(not(target_os = "macos"))]
 pub const DEFAULT_SHIMS: &[&str] = &[
     "rm", "git", "curl", "wget", "ssh", "scp", "nc", "chmod", "chown", "sudo", "sh", "bash", "zsh",
-    "python3",
+    "python", "python3", "node",
 ];
 
 /// Standalone AI agent executables/path segments that always trigger shield attribution.

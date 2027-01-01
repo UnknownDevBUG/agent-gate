@@ -44,7 +44,7 @@ Works with **any CLI agent or local model**. Built-in native hooks cover **Claud
                      ──► circuit breaker → YAML rules → session taint (ASI01/02)
                               │
                               ├─ allow → exit 0 (or forward / swap brokered key on bound host)
-                              ├─ ask   → native prompt or Telegram Approve/Deny
+                              ├─ ask   → native prompt, live TUI (`y`/`t`/`n`), desktop dialog, or Telegram
                               └─ block → exit 2 / native deny / JSON-RPC -32000 / HTTP 403
       │
       ├──► agent-gate.lock (pinned MCP schemas & skills, ASI04 runtime drift block)
@@ -69,7 +69,7 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 
 - **`[1] Guard`:** live hook/MCP/shell verdicts, action gauges, per-agent/model breakdown, shield status, and process RSS.
 - **`[2] Tokens & Traffic`:** 2-pane token and outbound API monitor showing `1h`, `24h`, and `7d` usage across local session logs (zero-daemon) and optional `agent-gate proxy`, with `[BG]` idle-burn and DLP `403`/`415` flags.
-- **`[3] Settings`:** view and edit runtime and retention settings (`mode`, `self_protect`, `max_days`, `max_mb`, `idle_mins`) directly in `agent-gate.yaml` (read-only `[LOCKED]` when OS-locked).
+- **`[3] Settings`:** view and edit runtime and retention settings (`mode`, `autonomy`, `approval.local`, `self_protect`, `max_days`, `max_mb`, `idle_mins`) directly in `agent-gate.yaml` (auto-unlocks, saves, and re-locks in verified interactive human terminals; stays `[LOCKED]` for non-TTY/AI callers).
 - **`[4] Report`:** live Posture Grade (`A`–`F`), OWASP `ASI01`–`ASI10` breakdown, prevented incidents, and one-key export (`e` / `Enter`) to HTML, PDF, Markdown, SARIF, CSV, JSON, or text (works even while `LOCKED`).
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
@@ -95,7 +95,7 @@ agent-gate report --pdf security-report.pdf
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
 
-Shortcuts: `1`–`4`/`Tab` switch views, `j`/`k` move (`h`/`l` switch panes in Tokens or format in Report), `f` filter action / report format, `a` filter agent, `A` Quick-Allow selected event, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `e`/`Enter` export report, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
+Shortcuts: `1`–`4`/`Tab` switch views, `y`/`t`/`n` live approve (`Allow Once` / `15m` / `Deny`) on pending `ASK`, `j`/`k` move (`h`/`l` switch panes in Tokens or format in Report), `f` filter action / report format, `a` filter agent, `A` Quick-Allow selected event, `/` search, `w` time window, `b` `[BG]`-only, `s` save settings, `e`/`Enter` export report, `p` pause/resume, `r` reload, `?` Help & About, `q` quit.
 
 ## Resource Usage & Benchmarks
 
@@ -293,7 +293,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 <!-- BEGIN:CLI-TABLE -->
 | Command | Purpose |
 | --- | --- |
-| `setup [--mode <MODE>] [--pack <PACK>] [--agent <AGENT>] [--mcp] [--dry-run]` | Auto-discover installed AI agents (Claude, Cursor, Gemini, Antigravity, Codex, Windsurf + custom) and attach hooks |
+| `setup [--mode <MODE>] [--pack <PACK>] [--agent <AGENT>] [--mcp] [--all] [--dry-run]` | Auto-discover installed AI agents (Claude, Cursor, Gemini, Antigravity, Codex, Windsurf + custom) and attach hooks |
 | `unhook [--agent <AGENT>] [--dry-run]` | Remove agent-gate hooks from AI agent configurations |
 | `mcp-wrap [--file FILE] [--undo] [--dry-run]` | Discover JSON, Zed JSONC, and Codex TOML configs and wrap stdio servers with mcp-proxy |
 | `env` | Print a shell snippet (`eval "$(agent-gate env)"`) to guard any CLI agent via `ag <cmd>` |

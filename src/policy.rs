@@ -151,6 +151,8 @@ pub fn check_self_protect(
         "agent-gate/audit.jsonl".to_string(),
         "agent-gate/shell-wrapper".to_string(),
         "agent-gate/shims".to_string(),
+        "agent-gate/approval-leases.json".to_string(),
+        "agent-gate/pending".to_string(),
     ];
     protected.extend(
         crate::connectors::PROTECTED_HOOK_REL_FILES

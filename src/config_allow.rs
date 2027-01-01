@@ -81,8 +81,18 @@ pub fn insert_rule_top_yaml(yaml_text: &str, rule_block: &str) -> String {
 }
 
 /// Prepend a narrow `allow` rule to the top of `policy_path` (first-match precedence).
-/// Validates regex and resulting YAML, refuses to mutate OS-locked policies, and writes atomically.
+/// Validates regex and resulting YAML, respects OS locks (with 1-step human TTY auto-relock),
+/// and replaces the file atomically.
 pub fn prepend_allow_rule(policy_path: &Path, spec: &AllowRuleSpec) -> Result<String> {
+    prepend_allow_rule_with_confirm(policy_path, spec, true)
+}
+
+/// Same as `prepend_allow_rule`, letting interactive UIs (like TUI) skip the stdin `[y/N]` prompt.
+pub fn prepend_allow_rule_with_confirm(
+    policy_path: &Path,
+    spec: &AllowRuleSpec,
+    interactive_confirm: bool,
+) -> Result<String> {
     let pattern = spec.pattern.trim();
     if pattern.is_empty() {
         bail!("allow pattern cannot be empty");
@@ -96,16 +106,19 @@ pub fn prepend_allow_rule(policy_path: &Path, spec: &AllowRuleSpec) -> Result<St
             resolved.display()
         );
     }
-    if crate::lock::is_locked(&resolved) {
-        bail!(
-            "policy file {} is OS-locked: run `agent-gate unlock` before adding allow rules",
-            resolved.display()
-        );
-    }
+    crate::lock::with_human_lock_safe(&resolved, "adding allow rules", interactive_confirm, || {
+        write_prepended_allow_rule(&resolved, spec, pattern)
+    })
+}
 
-    let raw = fs::read_to_string(&resolved)
+fn write_prepended_allow_rule(
+    resolved: &Path,
+    spec: &AllowRuleSpec,
+    pattern: &str,
+) -> Result<String> {
+    let raw = fs::read_to_string(resolved)
         .with_context(|| format!("cannot read policy file {}", resolved.display()))?;
-    let existing = load(&resolved)?;
+    let existing = load(resolved)?;
     let base_name = spec
         .name
         .as_deref()
@@ -151,13 +164,127 @@ pub fn prepend_allow_rule(policy_path: &Path, spec: &AllowRuleSpec) -> Result<St
     crate::policy::CompiledPolicy::compile(&parsed.rules)
         .context("updated policy rules failed to compile")?;
 
-    let tmp = resolved.with_extension(format!("yaml.tmp.{}", std::process::id()));
-    fs::write(&tmp, &updated)
-        .with_context(|| format!("cannot write temporary policy {}", tmp.display()))?;
-    if let Err(err) = fs::rename(&tmp, &resolved) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err)
-            .with_context(|| format!("cannot atomically replace {}", resolved.display()));
-    }
+    atomic_write_policy(resolved, &updated)?;
     Ok(rule_name)
+}
+
+/// Atomically replace a policy YAML file via a PID-unique sibling temp file and rename.
+pub fn atomic_write_policy(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
+    fs::write(&tmp, content)
+        .with_context(|| format!("cannot write temporary policy {}", tmp.display()))?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("cannot atomically replace {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Persist core runtime settings (from TUI Settings tab) while preserving rules and structure.
+pub fn save_runtime_settings(path: &Path, config: &Config) -> Result<()> {
+    let mut doc: serde_yaml_ng::Value = if path.exists() {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("cannot read policy file {}", path.display()))?;
+        serde_yaml_ng::from_str(&raw)
+            .with_context(|| format!("invalid policy YAML {}", path.display()))?
+    } else {
+        serde_yaml_ng::to_value(config)?
+    };
+    if let Some(root) = doc.as_mapping_mut() {
+        apply_core_settings(root, config);
+        apply_retention_settings(root, config);
+    }
+    let rendered = serde_yaml_ng::to_string(&doc)?;
+    let _: Config = serde_yaml_ng::from_str(&rendered)
+        .context("internal error: generated policy failed validation")?;
+    atomic_write_policy(path, &rendered)?;
+    Ok(())
+}
+
+fn apply_core_settings(root: &mut serde_yaml_ng::Mapping, config: &Config) {
+    use serde_yaml_ng::Value as Yaml;
+    set_map(root, "mode", Yaml::String(config.mode.as_str().to_string()));
+    set_map(
+        root,
+        "autonomy",
+        Yaml::String(config.autonomy.as_str().to_string()),
+    );
+    set_map(root, "self_protect", Yaml::Bool(config.self_protect));
+    set_map(root, "workspace_only", Yaml::Bool(config.workspace_only));
+    if let Some(ap) = config.approval.as_ref() {
+        let approval = ensure_submap(root, "approval");
+        set_map(
+            approval,
+            "local",
+            Yaml::String(ap.local.as_str().to_string()),
+        );
+        set_map(approval, "timeout_secs", Yaml::from(ap.timeout_secs));
+        set_map(approval, "lease_mins", Yaml::from(ap.lease_mins));
+    }
+    let cb = ensure_submap(root, "circuit_breaker");
+    set_map(
+        cb,
+        "max_repeats",
+        Yaml::from(config.circuit_breaker.max_repeats),
+    );
+    set_map(
+        cb,
+        "window_secs",
+        Yaml::from(config.circuit_breaker.window_secs),
+    );
+}
+
+fn apply_retention_settings(root: &mut serde_yaml_ng::Mapping, config: &Config) {
+    use serde_yaml_ng::Value as Yaml;
+    let audit = ensure_submap(root, "audit");
+    set_map(
+        audit,
+        "path",
+        Yaml::String(config.audit.path.to_string_lossy().into_owned()),
+    );
+    set_map(audit, "max_days", Yaml::from(config.audit.max_days));
+    set_map(audit, "max_mb", Yaml::from(config.audit.max_mb));
+
+    let traffic = ensure_submap(root, "traffic");
+    set_map(
+        traffic,
+        "path",
+        Yaml::String(config.traffic.path.to_string_lossy().into_owned()),
+    );
+    set_map(traffic, "max_days", Yaml::from(config.traffic.max_days));
+    set_map(traffic, "max_mb", Yaml::from(config.traffic.max_mb));
+    set_map(traffic, "idle_mins", Yaml::from(config.traffic.idle_mins));
+    set_map(
+        traffic,
+        "hourly_token_limit",
+        Yaml::from(config.traffic.hourly_token_limit),
+    );
+    set_map(
+        traffic,
+        "daily_token_limit",
+        Yaml::from(config.traffic.daily_token_limit),
+    );
+}
+
+fn set_map(map: &mut serde_yaml_ng::Mapping, key: &str, val: serde_yaml_ng::Value) {
+    map.insert(serde_yaml_ng::Value::String(key.to_string()), val);
+}
+
+fn ensure_submap<'a>(
+    map: &'a mut serde_yaml_ng::Mapping,
+    key: &str,
+) -> &'a mut serde_yaml_ng::Mapping {
+    let k = serde_yaml_ng::Value::String(key.to_string());
+    if !map.get(&k).is_some_and(serde_yaml_ng::Value::is_mapping) {
+        map.insert(
+            k.clone(),
+            serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new()),
+        );
+    }
+    map.get_mut(&k)
+        .and_then(serde_yaml_ng::Value::as_mapping_mut)
+        .expect("inserted mapping")
 }

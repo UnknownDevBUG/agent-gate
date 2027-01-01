@@ -87,15 +87,18 @@ traffic:
 # shield:
 #   mode: auto
 
-# Out-of-band approval for `ask` rules (optional).
-# Without this block, `ask` = block (fail closed).
-# The bot token is read from the environment — never put it in this file.
-# approval:
-#   timeout_secs: 60
-#   telegram:
-#     token_env: TELEGRAM_BOT_TOKEN
-#     chat_id: "123456789"
-#     allowed_user_ids: [123456789]   # optional: restrict who can press Approve/Deny
+# Approval for `ask` rules (when no native IDE prompt handles it).
+# `local: auto` shows a native desktop dialog (Allow Once / Allow 15m / Deny)
+# and automatically fails closed in SSH, CI, or headless sessions.
+# For remote/AFK approval, uncomment `telegram:` (token from env only).
+approval:
+  local: auto
+  timeout_secs: 60
+  lease_mins: 15
+  # telegram:
+  #   token_env: TELEGRAM_BOT_TOKEN
+  #   chat_id: "123456789"
+  #   allowed_user_ids: [123456789]   # optional: restrict who can press Approve/Deny
 
 # Best-effort webhook alerts for decisions (optional).
 # The webhook URL is read from the environment — never put it in this file.

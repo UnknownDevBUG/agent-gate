@@ -72,13 +72,7 @@ impl Tab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenWindow {
-    All,
-    Hour1,
-    Day1,
-    Day7,
-}
+pub use crate::cli_ops::TokenWindow;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -203,10 +197,12 @@ pub struct AppState {
     pub policy_path: PathBuf,
     pub config: Config,
     pub policy_locked: bool,
+    pub human_auto_relock: bool,
     pub settings_idx: usize,
     pub settings_dirty: bool,
     pub status_msg: Option<String>,
     pub report: tui_report::ReportTabState,
+    pub pending: Vec<crate::approval_queue::PendingApproval>,
 }
 
 impl AppState {
@@ -219,6 +215,7 @@ impl AppState {
         initial_tab: Tab,
     ) -> Self {
         let policy_locked = lock::is_locked(&policy_path);
+        let human_auto_relock = lock::is_verified_human_tty();
         Self {
             tab: initial_tab,
             show_about: false,
@@ -241,10 +238,12 @@ impl AppState {
             policy_path,
             config: cfg,
             policy_locked,
+            human_auto_relock,
             settings_idx: 0,
             settings_dirty: false,
             status_msg: None,
             report: tui_report::ReportTabState::default(),
+            pending: Vec::new(),
         }
     }
 
@@ -338,7 +337,7 @@ impl AppState {
     }
 
     fn adjust_setting(&mut self, forward: bool) {
-        if self.policy_locked {
+        if self.policy_locked && !self.human_auto_relock {
             self.status_msg =
                 Some("Policy is OS-locked. Run `agent-gate unlock` to edit.".to_string());
             return;
@@ -351,43 +350,69 @@ impl AppState {
                     Mode::Enforce
                 };
             }
-            1 => self.config.self_protect = !self.config.self_protect,
-            2 => self.config.workspace_only = !self.config.workspace_only,
-            3 => {
-                self.config.circuit_breaker.max_repeats = cycle_u32(
+            1 => {
+                use crate::security::AutonomyLevel as L;
+                let levels = [L::L0, L::L1, L::L2, L::L3];
+                let pos = levels
+                    .iter()
+                    .position(|&l| l == self.config.autonomy)
+                    .unwrap_or(2);
+                let next = if forward {
+                    (pos + 1) % levels.len()
+                } else {
+                    (pos + levels.len() - 1) % levels.len()
+                };
+                self.config.autonomy = levels[next];
+            }
+            2 => {
+                use crate::config::{ApprovalConfig, LocalApprovalMode};
+                let ap = self
+                    .config
+                    .approval
+                    .get_or_insert_with(ApprovalConfig::default);
+                ap.local = if ap.local == LocalApprovalMode::Auto {
+                    LocalApprovalMode::Off
+                } else {
+                    LocalApprovalMode::Auto
+                };
+            }
+            3 => self.config.self_protect = !self.config.self_protect,
+            4 => self.config.workspace_only = !self.config.workspace_only,
+            5 => {
+                self.config.circuit_breaker.max_repeats = cycle_step(
                     self.config.circuit_breaker.max_repeats,
                     &REPEAT_STEPS,
                     forward,
                 );
             }
-            4 => {
-                self.config.audit.max_days =
-                    cycle_u32(self.config.audit.max_days, &DAYS_STEPS, forward);
-            }
-            5 => {
-                self.config.audit.max_mb = cycle_u32(self.config.audit.max_mb, &MB_STEPS, forward);
-            }
             6 => {
-                self.config.traffic.max_days =
-                    cycle_u32(self.config.traffic.max_days, &DAYS_STEPS, forward);
+                self.config.audit.max_days =
+                    cycle_step(self.config.audit.max_days, &DAYS_STEPS, forward);
             }
             7 => {
-                self.config.traffic.max_mb =
-                    cycle_u32(self.config.traffic.max_mb, &MB_STEPS, forward);
+                self.config.audit.max_mb = cycle_step(self.config.audit.max_mb, &MB_STEPS, forward);
             }
             8 => {
-                self.config.traffic.idle_mins =
-                    cycle_u32(self.config.traffic.idle_mins, &IDLE_STEPS, forward);
+                self.config.traffic.max_days =
+                    cycle_step(self.config.traffic.max_days, &DAYS_STEPS, forward);
             }
             9 => {
-                self.config.traffic.hourly_token_limit = cycle_u64(
+                self.config.traffic.max_mb =
+                    cycle_step(self.config.traffic.max_mb, &MB_STEPS, forward);
+            }
+            10 => {
+                self.config.traffic.idle_mins =
+                    cycle_step(self.config.traffic.idle_mins, &IDLE_STEPS, forward);
+            }
+            11 => {
+                self.config.traffic.hourly_token_limit = cycle_step(
                     self.config.traffic.hourly_token_limit,
                     &TOKEN_CAP_STEPS,
                     forward,
                 );
             }
-            10 => {
-                self.config.traffic.daily_token_limit = cycle_u64(
+            12 => {
+                self.config.traffic.daily_token_limit = cycle_step(
                     self.config.traffic.daily_token_limit,
                     &TOKEN_CAP_STEPS,
                     forward,
@@ -396,22 +421,31 @@ impl AppState {
             _ => return,
         }
         self.settings_dirty = true;
-        self.status_msg = Some("Modified: press `s` to save to agent-gate.yaml.".to_string());
+        self.status_msg = Some(if self.policy_locked {
+            "Modified: press `s` to auto-unlock, save, and re-lock.".to_string()
+        } else {
+            "Modified: press `s` to save to agent-gate.yaml.".to_string()
+        });
     }
 
     fn save_settings(&mut self) {
         self.policy_locked = lock::is_locked(&self.policy_path);
-        if self.policy_locked {
-            self.status_msg =
-                Some("Cannot save: policy is OS-locked. Run `agent-gate unlock`.".to_string());
-            return;
-        }
-        match config::save_runtime_settings(&self.policy_path, &self.config) {
+        let was_locked = self.policy_locked;
+        let path = self.policy_path.clone();
+        let cfg = self.config.clone();
+        match lock::with_human_lock_safe(&path, "saving settings", false, || {
+            config::save_runtime_settings(&path, &cfg)
+        }) {
             Ok(()) => {
+                self.policy_locked = lock::is_locked(&self.policy_path);
                 self.settings_dirty = false;
                 self.meta.mode = self.config.mode.as_str().to_string();
                 self.meta.self_protect = self.config.self_protect;
-                self.status_msg = Some(format!("Saved settings to {}", self.policy_path.display()));
+                self.status_msg = Some(if was_locked {
+                    format!("Saved & re-locked {}", self.policy_path.display())
+                } else {
+                    format!("Saved settings to {}", self.policy_path.display())
+                });
             }
             Err(err) => {
                 self.status_msg = Some(format!("Save failed: {err:#}"));
@@ -421,12 +455,7 @@ impl AppState {
 
     fn quick_allow_selected(&mut self) {
         self.policy_locked = lock::is_locked(&self.policy_path);
-        if self.policy_locked {
-            self.status_msg = Some(
-                "Cannot quick-allow: policy is OS-locked. Run `agent-gate unlock`.".to_string(),
-            );
-            return;
-        }
+        let was_locked = self.policy_locked;
         let Some(entry) = self.visible().get(self.selected).copied().cloned() else {
             self.status_msg = Some("No event selected for Quick-Allow.".to_string());
             return;
@@ -443,13 +472,22 @@ impl AppState {
             pattern: config::exact_command_pattern(cmd),
             reason: Some("added via TUI quick-allow".to_string()),
         };
-        match config::prepend_allow_rule(&self.policy_path, &spec) {
+        match crate::config_allow::prepend_allow_rule_with_confirm(&self.policy_path, &spec, false)
+        {
             Ok(rule_name) => {
+                self.policy_locked = lock::is_locked(&self.policy_path);
                 self.meta.rules_count += 1;
-                self.status_msg = Some(format!(
-                    "Quick-Allow added '{rule_name}' to {}",
-                    self.policy_path.display()
-                ));
+                self.status_msg = Some(if was_locked {
+                    format!(
+                        "Quick-Allow added '{rule_name}' & re-locked {}",
+                        self.policy_path.display()
+                    )
+                } else {
+                    format!(
+                        "Quick-Allow added '{rule_name}' to {}",
+                        self.policy_path.display()
+                    )
+                });
             }
             Err(err) => {
                 self.status_msg = Some(format!("Quick-Allow failed: {err:#}"));
@@ -458,22 +496,7 @@ impl AppState {
     }
 }
 
-fn cycle_u32(current: u32, steps: &[u32], forward: bool) -> u32 {
-    let pos = steps
-        .iter()
-        .position(|&v| v == current)
-        .unwrap_or_else(|| steps.iter().position(|&v| v > current).unwrap_or(0));
-    let next = if forward {
-        (pos + 1) % steps.len()
-    } else if pos == 0 {
-        steps.len() - 1
-    } else {
-        pos - 1
-    };
-    steps[next]
-}
-
-fn cycle_u64(current: u64, steps: &[u64], forward: bool) -> u64 {
+fn cycle_step<T: Copy + PartialOrd>(current: T, steps: &[T], forward: bool) -> T {
     let pos = steps
         .iter()
         .position(|&v| v == current)
@@ -518,6 +541,8 @@ pub fn run(
     app.last_file_sig = file_signature(audit_path);
     app.last_traffic_sig = file_signature(&traffic_path);
     let _guard = TerminalGuard::enter()?;
+    let queue = crate::approval_queue::PendingQueue::default_queue();
+    let _heartbeat = crate::approval_queue::TuiHeartbeatGuard::start(queue, app.human_auto_relock);
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     let result = event_loop(&mut terminal, audit_path, &traffic_path, &mut app);
     let _ = terminal.show_cursor();
@@ -551,14 +576,20 @@ fn event_loop(
     traffic_path: &Path,
     app: &mut AppState,
 ) -> Result<()> {
+    let queue = crate::approval_queue::PendingQueue::default_queue();
     let mut last_poll = Instant::now();
     let mut last_rss = Instant::now();
+    let mut last_hb = Instant::now();
     let mut dirty = true;
     if app.tab == Tab::Report {
         app.report.ensure_loaded(&app.policy_path.clone());
     }
 
     loop {
+        if app.human_auto_relock && last_hb.elapsed() >= Duration::from_millis(500) {
+            dirty |= crate::approval_queue::poll_pending_queue(&queue, &mut app.pending);
+            last_hb = Instant::now();
+        }
         if !app.paused && last_poll.elapsed() >= REFRESH_INTERVAL {
             let a_sig = file_signature(audit_path);
             let t_sig = file_signature(traffic_path);
@@ -590,29 +621,7 @@ fn event_loop(
             }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 dirty = true;
-                if app.show_about {
-                    if matches!(
-                        key.code,
-                        KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
-                    ) {
-                        app.show_about = false;
-                    }
-                    continue;
-                }
-
-                if app.searching {
-                    match key.code {
-                        KeyCode::Esc | KeyCode::Enter => app.searching = false,
-                        KeyCode::Backspace => {
-                            app.query.pop();
-                            app.clamp_selection();
-                        }
-                        KeyCode::Char(c) => {
-                            app.query.push(c);
-                            app.selected = 0;
-                        }
-                        _ => {}
-                    }
+                if handle_modal_or_search_key(key.code, app) {
                     continue;
                 }
 
@@ -673,6 +682,41 @@ fn event_loop(
             _ => {}
         }
     }
+}
+
+fn handle_modal_or_search_key(code: KeyCode, app: &mut AppState) -> bool {
+    if app.show_about {
+        if matches!(
+            code,
+            KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
+        ) {
+            app.show_about = false;
+        }
+        return true;
+    }
+    if app.searching {
+        match code {
+            KeyCode::Esc | KeyCode::Enter => app.searching = false,
+            KeyCode::Backspace => {
+                app.query.pop();
+                app.clamp_selection();
+            }
+            KeyCode::Char(c) => {
+                app.query.push(c);
+                app.selected = 0;
+            }
+            _ => {}
+        }
+        return true;
+    }
+    if let Some(decision) = (!app.pending.is_empty())
+        .then(|| crate::approval_queue::key_to_decision(code))
+        .flatten()
+    {
+        app.status_msg = crate::approval_queue::resolve_head(&mut app.pending, decision);
+        return true;
+    }
+    false
 }
 
 fn handle_guard_key(code: KeyCode, app: &mut AppState) {
@@ -818,23 +862,28 @@ fn ascii_meter(count: usize, total: usize, width: usize) -> String {
 }
 
 fn draw(frame: &mut Frame, app: &AppState) {
+    let banner_h = if app.pending.is_empty() { 0 } else { 4 };
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // tab bar
-            Constraint::Min(10),   // active tab body
-            Constraint::Length(1), // keybinding footer
+            Constraint::Length(1),        // tab bar
+            Constraint::Length(banner_h), // live pending ASK approval banner
+            Constraint::Min(10),          // active tab body
+            Constraint::Length(1),        // keybinding footer
         ])
         .split(frame.area());
 
     tui_views::draw_tab_bar(frame, root[0], app);
-    match app.tab {
-        Tab::Guard => draw_guard_tab(frame, root[1], app),
-        Tab::Tokens => tui_views::draw_tokens_tab(frame, root[1], app),
-        Tab::Settings => tui_views::draw_settings_tab(frame, root[1], app),
-        Tab::Report => tui_report::draw_report_tab(frame, root[1], app),
+    if !app.pending.is_empty() {
+        crate::approval_queue::draw_pending_banner(frame, root[1], &app.pending);
     }
-    tui_report::draw_footer(frame, root[2], app);
+    match app.tab {
+        Tab::Guard => draw_guard_tab(frame, root[2], app),
+        Tab::Tokens => tui_views::draw_tokens_tab(frame, root[2], app),
+        Tab::Settings => tui_views::draw_settings_tab(frame, root[2], app),
+        Tab::Report => tui_report::draw_report_tab(frame, root[2], app),
+    }
+    tui_report::draw_footer(frame, root[3], app);
 
     if app.show_about {
         tui_views::draw_about_modal(frame);

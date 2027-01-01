@@ -121,6 +121,43 @@ pub(crate) fn run_logs(
     Ok(ExitCode::SUCCESS)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenWindow {
+    All,
+    Hour1,
+    Day1,
+    Day7,
+}
+
+impl TokenWindow {
+    pub fn label(self) -> &'static str {
+        match self {
+            TokenWindow::All => "all",
+            TokenWindow::Hour1 => "1h",
+            TokenWindow::Day1 => "24h",
+            TokenWindow::Day7 => "7d",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            TokenWindow::All => TokenWindow::Hour1,
+            TokenWindow::Hour1 => TokenWindow::Day1,
+            TokenWindow::Day1 => TokenWindow::Day7,
+            TokenWindow::Day7 => TokenWindow::All,
+        }
+    }
+
+    pub fn cutoff(self, now: u64) -> Option<u64> {
+        match self {
+            TokenWindow::All => None,
+            TokenWindow::Hour1 => Some(now.saturating_sub(3_600)),
+            TokenWindow::Day1 => Some(now.saturating_sub(86_400)),
+            TokenWindow::Day7 => Some(now.saturating_sub(7 * 86_400)),
+        }
+    }
+}
+
 pub(crate) fn run_tui(policy_path: &Path, initial_tab: &str) -> Result<ExitCode> {
     let config = load_config(policy_path).ok();
     let audit_path = audit::resolve_path(
@@ -193,13 +230,20 @@ pub fn run_autonomy(policy_path: &Path, level: Option<&str>) -> Result<ExitCode>
     let Some(target) = crate::security::AutonomyLevel::parse_str(raw) else {
         anyhow::bail!("unknown autonomy level '{raw}' (expected l0, l1, l2, l3, or status)");
     };
-    if crate::lock::is_locked(&resolved) {
-        anyhow::bail!(
-            "policy file {} is OS-locked: run `agent-gate unlock` before changing autonomy",
-            resolved.display()
-        );
-    }
-    let content = std::fs::read_to_string(&resolved)
+    crate::lock::with_human_lock_safe(&resolved, "changing autonomy", true, || {
+        write_autonomy_level(&resolved, target)
+    })?;
+    println!(
+        "agent-gate: autonomy set to {} ({}) in {}",
+        target.as_str(),
+        target.description(),
+        resolved.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn write_autonomy_level(resolved: &Path, target: crate::security::AutonomyLevel) -> Result<()> {
+    let content = std::fs::read_to_string(resolved)
         .with_context(|| format!("cannot read {}", resolved.display()))?;
     let mut replaced = false;
     let mut lines: Vec<String> = Vec::new();
@@ -224,17 +268,8 @@ pub fn run_autonomy(policy_path: &Path, level: Option<&str>) -> Result<ExitCode>
     if content.ends_with('\n') {
         out.push('\n');
     }
-    let tmp = resolved.with_extension("yaml.tmp");
-    std::fs::write(&tmp, &out).with_context(|| format!("cannot write {}", tmp.display()))?;
-    std::fs::rename(&tmp, &resolved)
-        .with_context(|| format!("cannot replace {}", resolved.display()))?;
-    println!(
-        "agent-gate: autonomy set to {} ({}) in {}",
-        target.as_str(),
-        target.description(),
-        resolved.display()
-    );
-    Ok(ExitCode::SUCCESS)
+    crate::config_allow::atomic_write_policy(resolved, &out)?;
+    Ok(())
 }
 
 /// Restore default Unix SIGPIPE behavior so piping into `head`/`jq` exits cleanly without panic.

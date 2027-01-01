@@ -79,7 +79,9 @@ cargo test --features ast
 | `src/shell.rs` | `wrap` / `run` and `shell` shim (`-c`, script files, piped `-s`, startup env scrub) |
 | `src/shield.rs` | vendor-agnostic Universal PATH Shield (`shield enable\|disable\|status`, behavioral `auto`/`non-tty`/`all` modes, multi-call `argv[0]` dispatch) |
 | `src/ast.rs` | semantic `rm`/`git` argument normalization and optional `tree-sitter-bash` AST expansion |
-| `src/approval.rs` | Telegram out-of-band approval, fails closed |
+| `src/approval.rs` | Telegram and local approval dispatcher (lease -> Telegram -> desktop dialog), fails closed |
+| `src/approval_local.rs` | native OS desktop approval dialog (macOS/Linux/Windows) and SHA-256 temporary approval leases |
+| `src/approval_queue.rs` | zero-daemon file-backed pending approval queue and live banner for `agent-gate tui` (`y`/`t`/`n`) |
 | `src/audit.rs` | hash-chained SHA-256 audit JSONL, O(1) reverse-seek `tail`, verification, redaction, atomic pruning |
 | `src/scan/mod.rs` | single-pass `RegexSet` secret/injection/Unicode scanner (`scan`, `scan-installed`, `scan-repo`, `scan_text`) |
 | `src/scan/discover.rs` | vendor-agnostic structural discovery for dot-dir configs (JSON/JSONC/TOML), skills, hooks, and MCP servers |

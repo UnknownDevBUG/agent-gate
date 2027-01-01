@@ -15,8 +15,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::approval_local::{self, LeaseStore, LocalOutcome};
 use crate::audit;
-use crate::config::{ApprovalConfig, TelegramConfig};
+use crate::config::{ApprovalConfig, LocalApprovalMode, TelegramConfig};
 
 const API: &str = "https://api.telegram.org/bot";
 const MAX_LONG_POLL_SECS: u64 = 5;
@@ -31,18 +32,63 @@ pub enum Decision {
 }
 
 /// Ask the configured channel; never returns `Err` (errors become `Unavailable`).
+#[cfg(test)]
 pub fn request(config: &ApprovalConfig, command: &str, rule: &str, reason: &str) -> Decision {
-    let Some(telegram) = config.telegram.as_ref() else {
-        return Decision::Unavailable;
-    };
-    match ask_telegram(telegram, config.timeout_secs, command, rule, reason) {
-        Ok(decision) => decision,
-        Err(err) => {
-            let message = scrub(&format!("{err:#}"), &token_or_empty(telegram));
-            eprintln!("agent-gate: approval unavailable (fail closed) - {message}");
-            Decision::Unavailable
+    request_with_channel(config, command, rule, reason).0
+}
+
+/// Ask the configured channel (lease -> Telegram -> live TUI -> OS dialog) and return `(Decision, channel)`.
+pub fn request_with_channel(
+    config: &ApprovalConfig,
+    command: &str,
+    rule: &str,
+    reason: &str,
+) -> (Decision, &'static str) {
+    let now = audit::now_unix();
+    let tui_live = crate::approval_queue::PendingQueue::default_queue().is_live_tui_ready(now);
+    let allow_local = config.local == LocalApprovalMode::Auto;
+    if config.telegram.is_none() && !allow_local && !tui_live {
+        return (Decision::Unavailable, "none");
+    }
+
+    let leases = LeaseStore::default_store();
+    if leases.is_active(command, rule, now) {
+        return (Decision::Approved, "lease");
+    }
+
+    if let Some(telegram) = config.telegram.as_ref() {
+        let tg_decision = match ask_telegram(telegram, config.timeout_secs, command, rule, reason) {
+            Ok(decision) => decision,
+            Err(err) => {
+                let message = scrub(&format!("{err:#}"), &token_or_empty(telegram));
+                eprintln!("agent-gate: approval unavailable (fail closed) - {message}");
+                Decision::Unavailable
+            }
+        };
+        if tg_decision != Decision::Unavailable || (!allow_local && !tui_live) {
+            return (tg_decision, "telegram");
         }
     }
+
+    if allow_local || tui_live {
+        let (outcome, channel) = approval_local::request_local_with_leases(
+            &leases,
+            command,
+            rule,
+            reason,
+            config.timeout_secs,
+            config.lease_mins,
+            allow_local,
+        );
+        let decision = match outcome {
+            LocalOutcome::AllowOnce | LocalOutcome::AllowLease(_) => Decision::Approved,
+            LocalOutcome::Denied => Decision::Denied,
+            LocalOutcome::Unavailable => Decision::Unavailable,
+        };
+        return (decision, channel);
+    }
+
+    (Decision::Unavailable, "none")
 }
 
 fn token_or_empty(config: &TelegramConfig) -> String {
@@ -432,6 +478,8 @@ mod tests {
     fn missing_channel_is_unavailable() {
         let config = ApprovalConfig {
             timeout_secs: 1,
+            local: LocalApprovalMode::Off,
+            lease_mins: 15,
             telegram: None,
         };
         assert_eq!(

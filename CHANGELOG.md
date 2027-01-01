@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live In-TUI Approval (`src/approval_queue.rs`, `src/tui.rs`, `src/policy.rs`):**
+  - Open `agent-gate tui` in a human terminal to answer pending `ASK` prompts directly on any tab (`y` Allow Once, `t` Allow 15m, `n` Deny). Uses `0700`/`0600` queue files under `~/.local/share/agent-gate/pending/` protected by `self_protect`, works over SSH/tmux, and fails closed on timeout or exit.
+- **Local Desktop Approval & 15m Leases (`src/approval_local.rs`, `src/approval.rs`, `src/packs.rs`):**
+  - Adds `approval.local: auto` (enabled in starter packs) to show serialized native OS dialogs (macOS `/usr/bin/osascript` via `argv`, Linux `zenity`/`kdialog`, Windows `MessageBox`) with `Deny`, `Allow Once`, and `Allow 15m` leases (`approval-leases.json`, SHA-256 bound, symlink-rejected). Falls back from Telegram when unavailable, and fails closed in SSH, CI, and headless sessions.
+- **One-Step Human Auto-Relock & Expanded TUI Settings (`src/lock.rs`, `src/config_allow.rs`, `src/tui.rs`, `src/tui_views.rs`):**
+  - Verified human terminals (`isatty(0)` with no AI ancestors) can save TUI settings (`s`), Quick-Allow (`A`), or run `allow`/`mode`/`autonomy` on OS-locked policies in one step using a panic-safe `RelockGuard`, `/usr/bin/chflags`, and shared atomic policy writes. Non-TTY and AI callers stay blocked.
+  - Adds `autonomy` (`l0`-`l3`) and `approval.local` (`off`/`auto`) to TUI `[3] Settings`.
+- **One-Command Onboarding (`agent-gate setup --all`, `src/connectors.rs`, `src/main.rs`):**
+  - Configures an `enforce` policy, native hooks, MCP wrappers, PATH Shield, and OS locks in one command (`--dry-run` previews all steps).
 - **4-Tier Autonomy Dial (`agent-gate autonomy l0|l1|l2|l3|status`, `src/security.rs`, `src/cli_ops.rs`, #28, OWASP `ASI08`/`ASI10`):**
   - Adds lock-safe `autonomy:` policy levels: `l0` (read-only: blocks writes, edits, and mutating commands), `l1` (supervised: escalates non-read-only actions from `allow` to `ask`), `l2` (guarded default: unchanged standard policy), and `l3` (autonomous: relaxes ordinary policy `ask` rules while preserving all `block` rules, `self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, session taint, and cost caps).
 - **Hard USD Cost Cap (`traffic.hourly_usd_limit` / `traffic.daily_usd_limit`, `src/proxy/usage.rs`, `src/proxy/mod.rs`, #28, OWASP `ASI10`):**

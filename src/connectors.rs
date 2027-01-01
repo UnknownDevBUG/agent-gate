@@ -432,15 +432,17 @@ fn shell_escape_path(path: &Path) -> String {
     }
 }
 
-/// Auto-setup policy file + hooks across detected AI coding agents (+ optional MCP auto-wrap).
+/// Auto-setup policy file + hooks across detected AI coding agents (+ optional MCP/shield/lock).
 pub fn run_setup(
     policy_path: &Path,
     mode: &str,
     pack: &str,
     agent_filter: &str,
     wrap_mcp: bool,
+    all_in_one: bool,
     dry_run: bool,
 ) -> Result<()> {
+    let effective_mcp = wrap_mcp || all_in_one;
     let home = audit::home_dir().context("cannot determine home directory")?;
     let policy_resolved = audit::resolve_path(policy_path);
     let rendered = packs::render(pack, mode)?;
@@ -517,14 +519,18 @@ pub fn run_setup(
         hooked_any = true;
     }
 
-    if wrap_mcp {
+    if effective_mcp {
         println!("\nmcp auto-wrap:");
         mcp_wrap::run(&policy_resolved, None, false, dry_run)?;
     }
 
-    if !hooked_any && !wrap_mcp {
+    if all_in_one {
+        apply_setup_all_extras(&policy_resolved, dry_run)?;
+    }
+
+    if !hooked_any && !effective_mcp {
         println!("no supported hook agents detected (~/.claude, ~/.cursor, ~/.gemini, ~/.codex, ~/.codeium/windsurf).");
-        println!("tip: use `agent-gate setup --mcp` to auto-wrap any MCP client, or `agent-gate run -- <agent>` for any CLI agent.");
+        println!("tip: use `agent-gate setup --all` for full one-command setup, or `agent-gate wrap -- <agent>`.");
     } else if !dry_run {
         println!(
             "\nnext: test with `agent-gate --policy {} eval \"rm -rf /\"`",
@@ -537,6 +543,20 @@ pub fn run_setup(
             );
         }
     }
+    Ok(())
+}
+
+fn apply_setup_all_extras(policy_resolved: &Path, dry_run: bool) -> Result<()> {
+    println!("\nuniversal path shield:");
+    if dry_run {
+        println!("  [dry-run] would enable PATH shield (`agent-gate shield enable`)");
+        println!("  [dry-run] would OS-lock policy and hook configs (`agent-gate lock --all`)");
+        return Ok(());
+    }
+    let _ = crate::shield::run_cli("enable", None)?;
+    println!("\nos-level policy lock:");
+    let cfg = crate::load_config(policy_resolved).ok();
+    lock::run_lock(policy_resolved, cfg.as_ref(), true)?;
     Ok(())
 }
 
@@ -582,17 +602,19 @@ pub fn run_set_mode(policy_path: &Path, new_mode: &str) -> Result<()> {
         other => bail!("invalid mode '{other}' (expected 'observe' or 'enforce')"),
     };
     let resolved = audit::resolve_path(policy_path);
-    let text = fs::read_to_string(&resolved)
-        .with_context(|| format!("cannot read policy file {}", resolved.display()))?;
-    let updated = replace_mode_line(&text, new_mode);
-    let _: Config = serde_yaml_ng::from_str(&updated).with_context(|| {
-        format!(
-            "updated policy {} would be invalid YAML",
-            resolved.display()
-        )
+    lock::with_human_lock_safe(&resolved, "changing mode", true, || {
+        let text = fs::read_to_string(&resolved)
+            .with_context(|| format!("cannot read policy file {}", resolved.display()))?;
+        let updated = replace_mode_line(&text, new_mode);
+        let _: Config = serde_yaml_ng::from_str(&updated).with_context(|| {
+            format!(
+                "updated policy {} would be invalid YAML",
+                resolved.display()
+            )
+        })?;
+        crate::config_allow::atomic_write_policy(&resolved, &updated)?;
+        Ok(())
     })?;
-    fs::write(&resolved, updated)
-        .with_context(|| format!("cannot write policy file {}", resolved.display()))?;
     println!("agent-gate: {} -> mode: {new_mode}", resolved.display());
     Ok(())
 }

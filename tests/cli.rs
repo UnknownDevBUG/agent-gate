@@ -191,7 +191,7 @@ echo '{"jsonrpc":"2.0","id":11,"result":{"tools":[{"name":"search","description"
             pol.to_str().unwrap(),
             "mcp-proxy",
             "--",
-            "sh",
+            "/bin/sh",
             "-c",
             server_script,
         ])
@@ -504,7 +504,7 @@ echo '{"jsonrpc":"2.0","id":99,"result":{"content":[{"type":"text","text":"Page 
             pol.to_str().unwrap(),
             "mcp-proxy",
             "--",
-            "sh",
+            "/bin/sh",
             "-c",
             server_script,
         ])
@@ -2379,5 +2379,104 @@ fn autonomy_dial_cli_and_undo_snapshot_rollback_roundtrip() {
     );
     assert!(!ws.join("extra.tmp").exists());
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn setup_all_dry_run_plans_enforce_mcp_shield_and_lock() {
+    let fake_home = temp_dir("setup-all-dry");
+    fs::create_dir_all(fake_home.join(".claude")).unwrap();
+    let pol = fake_home.join(".config/agent-gate.yaml");
+
+    let out = Command::new(bin())
+        .env("HOME", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "setup",
+            "--all",
+            "--dry-run",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("mode=enforce"), "stdout={stdout}");
+    assert!(stdout.contains("mcp auto-wrap:"), "stdout={stdout}");
+    assert!(stdout.contains("universal path shield:"), "stdout={stdout}");
+    assert!(stdout.contains("agent-gate lock --all"), "stdout={stdout}");
+    assert!(!pol.exists(), "dry-run must not create policy file");
+
+    let _ = fs::remove_dir_all(&fake_home);
+}
+
+#[test]
+fn local_approval_in_starter_policy_fails_closed_headless_and_non_tty_respects_os_lock() {
+    let dir = temp_dir("local-approval-lock");
+    let pol = dir.join("policy.yaml");
+
+    let init = Command::new(bin())
+        .args([
+            "init",
+            "--pack",
+            "strict",
+            "--mode",
+            "enforce",
+            "--output",
+            pol.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let text = fs::read_to_string(&pol).unwrap();
+    assert!(text.contains("local: auto"), "policy={text}");
+
+    // Generic hook hitting `ask-git-push` with local: auto in headless/no-gui mode fails closed.
+    let hook_out = Command::new(bin())
+        .env("AGENT_GATE_NO_GUI", "1")
+        .env("HOME", &dir)
+        .args(["--policy", pol.to_str().unwrap(), "hook"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin
+                .as_mut()
+                .unwrap()
+                .write_all(br#"{"tool_input":{"command":"git push origin main"}}"#)?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert_eq!(hook_out.status.code(), Some(2));
+
+    // Lock the policy and verify non-TTY callers cannot bypass OS lock via `mode` or `autonomy`.
+    let lock_out = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "lock"])
+        .output()
+        .unwrap();
+    assert!(lock_out.status.success());
+
+    let mode_err = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "mode", "observe"])
+        .output()
+        .unwrap();
+    assert!(!mode_err.status.success());
+    assert!(String::from_utf8_lossy(&mode_err.stderr).contains("OS-locked"));
+
+    let auto_err = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "autonomy", "l3"])
+        .output()
+        .unwrap();
+    assert!(!auto_err.status.success());
+    assert!(String::from_utf8_lossy(&auto_err.stderr).contains("OS-locked"));
+
+    let _ = Command::new(bin())
+        .args(["--policy", pol.to_str().unwrap(), "unlock"])
+        .output();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -34,7 +34,7 @@ Every release keeps the same core constraints:
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |
-| [#28](https://github.com/UnknownDevBUG/agent-gate/issues/28) | P2 | Autonomy Dial (`L0`–`L3`), hard USD cost circuit breaker, and lightweight copy-on-write `agent-gate undo` snapshots | `ASI08`, `ASI10` |
+| [#28](https://github.com/UnknownDevBUG/agent-gate/issues/28) | Done on `main` | Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), copy-on-write `agent-gate undo` snapshots, live in-TUI & local desktop approvals (`y`/`t`/`n`, 15m lease), one-step human auto-relock, and `setup --all` | `ASI08`, `ASI10` |
 | [#29](https://github.com/UnknownDevBUG/agent-gate/issues/29) | P2 | Windows native kernel sandbox via AppContainer and Job Objects | `ASI03`, `ASI05` |
 
 ### [v3.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/7): Team Governance and Multi-Agent Trust

@@ -1,5 +1,7 @@
 mod alerts;
 mod approval;
+mod approval_local;
+mod approval_queue;
 mod ast;
 mod audit;
 mod broker;
@@ -70,9 +72,9 @@ struct Cli {
 enum Command {
     /// Auto-discover installed AI agents (Claude, Cursor, Gemini, Antigravity, Codex, Windsurf + custom) and attach hooks
     Setup {
-        /// Initial mode: observe (log only) or enforce
-        #[arg(long, default_value = "observe")]
-        mode: String,
+        /// Initial mode: observe (log only) or enforce (defaults to enforce when --all is set)
+        #[arg(long)]
+        mode: Option<String>,
         /// Built-in policy pack: default, strict, or paranoid
         #[arg(long, default_value = "strict")]
         pack: String,
@@ -82,6 +84,9 @@ enum Command {
         /// Also auto-discover and wrap all stdio MCP servers across installed clients
         #[arg(long)]
         mcp: bool,
+        /// One-command full protection: enforce policy + hooks + MCP wrap + PATH shield + OS lock
+        #[arg(long)]
+        all: bool,
         /// Preview changes without modifying any files
         #[arg(long)]
         dry_run: bool,
@@ -437,9 +442,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
             pack,
             agent,
             mcp,
+            all,
             dry_run,
         } => {
-            connectors::run_setup(&policy_path, &mode, &pack, &agent, mcp, dry_run)?;
+            let effective_mode = mode.unwrap_or_else(|| {
+                if all {
+                    "enforce".to_string()
+                } else {
+                    "observe".to_string()
+                }
+            });
+            connectors::run_setup(
+                &policy_path,
+                &effective_mode,
+                &pack,
+                &agent,
+                mcp,
+                all,
+                dry_run,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Unhook { agent, dry_run } => {
@@ -677,12 +698,10 @@ pub(crate) fn approve(
     evaluation: &Evaluation,
     request_id: Option<&str>,
 ) -> bool {
-    let Some(approval_config) = config.approval.as_ref() else {
-        return false;
-    };
+    let approval_config = config.approval.clone().unwrap_or_default();
     let redacted = audit::redact(command);
-    let decision = approval::request(
-        approval_config,
+    let (decision, channel) = approval::request_with_channel(
+        &approval_config,
         &redacted,
         evaluation.rule.as_deref().unwrap_or("-"),
         evaluation.reason.as_deref().unwrap_or("-"),
@@ -690,17 +709,25 @@ pub(crate) fn approve(
     if decision != approval::Decision::Approved {
         return false;
     }
+    let reason = match channel {
+        "lease" => "approved by active local lease",
+        "tui-approval" => "approved live in agent-gate tui",
+        "tui-lease" => "approved live in agent-gate tui with temporary lease",
+        "local-lease" => "approved locally with temporary lease",
+        "local-dialog" => "approved via local desktop dialog",
+        _ => "approved out-of-band",
+    };
     let record = audit::Record {
         ts: audit::now_unix(),
         action: "allow".to_string(),
         mode: config.mode.as_str().to_string(),
         request_id: request_id.map(str::to_string),
         source: Some("approval".to_string()),
-        agent: Some("telegram".to_string()),
+        agent: Some(channel.to_string()),
         tool: None,
         latency_ms: None,
         rule: evaluation.rule.clone(),
-        reason: Some("approved out-of-band".to_string()),
+        reason: Some(reason.to_string()),
         command: Some(redacted),
     };
     if let Err(err) = audit::append(&config.audit, &record) {

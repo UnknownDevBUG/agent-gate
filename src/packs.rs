@@ -44,13 +44,16 @@ traffic:
   hourly_token_limit: 0
   daily_token_limit: 0
 
-# Optional out-of-band Telegram approval (token from env only):
-# approval:
-#   timeout_secs: 60
-#   telegram:
-#     token_env: TELEGRAM_BOT_TOKEN
-#     chat_id: "123456789"
-#     allowed_user_ids: [123456789]
+# Native desktop approval popup for `ask` rules (macOS/Linux/Windows; fails closed on SSH/CI):
+approval:
+  local: auto
+  timeout_secs: 60
+  lease_mins: 15
+  # Optional out-of-band Telegram approval (token from env only):
+  # telegram:
+  #   token_env: TELEGRAM_BOT_TOKEN
+  #   chat_id: "123456789"
+  #   allowed_user_ids: [123456789]
 
 # Optional webhook alerts (URL from env only):
 # alerts:
@@ -195,6 +198,11 @@ format: auto
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
   max_days: 30
+
+approval:
+  local: auto
+  timeout_secs: 60
+  lease_mins: 15
 
 rules:
   - name: block-destructive-rm

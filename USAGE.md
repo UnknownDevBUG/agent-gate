@@ -77,9 +77,13 @@ cargo install --path . --locked --features ast   # adds tree-sitter-bash AST exp
 
 ## 2. Five-minute quickstart
 
-1. Discover installed agents, create `~/.config/agent-gate.yaml` (`strict` pack, `observe` mode), back up existing agent configs, and attach hooks plus MCP wrappers:
+1. Discover installed agents, create `~/.config/agent-gate.yaml` (`strict` pack, `observe` mode, with `approval.local: auto` desktop popup enabled), back up existing agent configs, and attach hooks plus MCP wrappers:
    ```sh
    agent-gate setup --pack strict --mcp
+   ```
+   Or configure everything in a single command (enforce policy + hooks + MCP wrap + PATH Shield + OS lock):
+   ```sh
+   agent-gate setup --all
    ```
 2. Verify all 8 security checks and inspect your Agent Bill of Materials:
    ```sh
@@ -93,7 +97,10 @@ cargo install --path . --locked --features ast   # adds tree-sitter-bash AST exp
    ```
 
 > [!TIP]
-> Start in `mode: observe` for one or two days. Decisions appear in `audit.jsonl` without blocking your workflow, so you can tune rules before turning on `enforce`.
+> Start in `mode: observe` for one or two days to review decisions in `audit.jsonl` before blocking.
+> While `agent-gate tui` is open in a human terminal, pending `ASK` prompts appear at the top of any tab (`y` Allow Once, `t` Allow 15m, `n` Deny), including over SSH.
+> When TUI is closed and `approval.local: auto` is set, `ASK` opens a native desktop dialog and fails closed in SSH or CI sessions.
+> In interactive human terminals, `agent-gate tui` (`s` / `A`) and `allow`/`mode`/`autonomy` unlock, save, and re-lock OS-locked policies in one step. Non-TTY and AI callers stay blocked.
 
 ---
 

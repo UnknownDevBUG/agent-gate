@@ -18,7 +18,8 @@ Every release keeps the same core constraints:
 
 | Release | Highlights |
 | --- | --- |
-| `v2.0.1` (current) | Universal PATH Shield (`agent-gate shield`, behavioral `auto`/`non-tty`/`all`, `python`/`node`/`osascript` shims), native Antigravity & Codex hooks, interactive TUI `[4] Report` tab, Structural Discovery scanner (`src/scan/`), `sha2`/`httparse`/`catalog` consolidation, read-only git polling circuit-breaker precision, high-precision prompt-injection/Unicode rules, Unix `SIGPIPE` handling, and CI anti-AI-slop & function-length guards. |
+| `v2.1.0` (current) | Safe Autonomy & Zero-Friction Approval: 4-tier Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), SHA-256 `agent-gate undo` workspace snapshots & rollback ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), live in-TUI approval queue (`y`/`t`/`n`, SSH-compatible), native desktop dialog + 15m temporary leases, panic-safe one-step human auto-relock, and one-command `agent-gate setup --all`. |
+| `v2.0.1` | Universal PATH Shield (`agent-gate shield`, behavioral `auto`/`non-tty`/`all`, `python`/`node`/`osascript` shims), native Antigravity & Codex hooks, interactive TUI `[4] Report` tab, Structural Discovery scanner (`src/scan/`), `sha2`/`httparse`/`catalog` consolidation, read-only git polling circuit-breaker precision, high-precision prompt-injection/Unicode rules, Unix `SIGPIPE` handling, and CI anti-AI-slop & function-length guards. |
 | `v2.0.0` | Zero-Trust Runtime Core: domain-filtered sandbox egress bridge (`sandbox --allow-host`, [#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker (`run --broker`, [#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), Cross-Turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), remote HTTP/SSE MCP proxy (`mcp-http-proxy`, [#27](https://github.com/UnknownDevBUG/agent-gate/issues/27)), O(1) reverse-seek `audit::tail`, and auto-synced README/radar pipeline. |
 | `v1.6.0` - `v1.6.1` | Print-ready HTML/PDF (Booktabs), Markdown, and SARIF 2.1.0 security reports with OWASP `ASI01`–`ASI10` impact and Posture Grade (`A`–`F`) ([#21](https://github.com/UnknownDevBUG/agent-gate/issues/21)), agent memory/instruction poisoning guard (`ASI06`, [#22](https://github.com/UnknownDevBUG/agent-gate/issues/22)), and comment-preserving Zed JSONC / Codex TOML wrapping ([#31](https://github.com/UnknownDevBUG/agent-gate/pull/31)). |
 | `v1.5.0` | Ephemeral `run --proxy` ([#17](https://github.com/UnknownDevBUG/agent-gate/issues/17)), idempotent lock-safe `doctor --fix` ([#18](https://github.com/UnknownDevBUG/agent-gate/issues/18)), Quick-Allow CLI & TUI `A` ([#19](https://github.com/UnknownDevBUG/agent-gate/issues/19)), Zed JSONC & Codex TOML `mcp-wrap` ([#20](https://github.com/UnknownDevBUG/agent-gate/issues/20)), and `tree-sitter 0.27.3`. |
@@ -30,11 +31,10 @@ Every release keeps the same core constraints:
 
 ## Planned releases
 
-### [v2.1.0](https://github.com/UnknownDevBUG/agent-gate/milestone/6): Safe Autonomy and Recovery
+### [v2.2.0](https://github.com/UnknownDevBUG/agent-gate/milestones): Windows Native Kernel Sandbox
 
 | Issue | Priority | Scope | OWASP Agentic |
 | --- | --- | --- | --- |
-| [#28](https://github.com/UnknownDevBUG/agent-gate/issues/28) | Done on `main` | Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), copy-on-write `agent-gate undo` snapshots, live in-TUI & local desktop approvals (`y`/`t`/`n`, 15m lease), one-step human auto-relock, and `setup --all` | `ASI08`, `ASI10` |
 | [#29](https://github.com/UnknownDevBUG/agent-gate/issues/29) | P2 | Windows native kernel sandbox via AppContainer and Job Objects | `ASI03`, `ASI05` |
 
 ### [v3.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/7): Team Governance and Multi-Agent Trust

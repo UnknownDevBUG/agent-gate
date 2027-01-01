@@ -1,32 +1,32 @@
 {
-  "version": "2.0.1",
-  "binary_mb": 4.54,
+  "version": "2.1.0",
+  "binary_mb": 4.65,
   "runs": 20,
-  "tests_ast": 161,
+  "tests_ast": 171,
   "workloads": {
     "small_allow": {
       "label": "hook allow (small log)",
-      "median_ms": 9.91,
-      "p95_ms": 12.27,
-      "rss_mb": 8.34
+      "median_ms": 11.07,
+      "p95_ms": 11.62,
+      "rss_mb": 8.05
     },
     "ast_block": {
       "label": "hook block AST (small log)",
-      "median_ms": 10.06,
-      "p95_ms": 10.26,
-      "rss_mb": 8.53
+      "median_ms": 11.1,
+      "p95_ms": 11.48,
+      "rss_mb": 8.52
     },
     "log_10mb": {
       "label": "hook allow (10 MB audit.jsonl)",
-      "median_ms": 10.03,
-      "p95_ms": 11.11,
-      "rss_mb": 8.39
+      "median_ms": 11.04,
+      "p95_ms": 11.56,
+      "rss_mb": 8.44
     },
     "unknown_block": {
       "label": "hook block (unknown agent auto_extract)",
-      "median_ms": 9.84,
-      "p95_ms": 10.26,
-      "rss_mb": 8.08
+      "median_ms": 11.11,
+      "p95_ms": 12.09,
+      "rss_mb": 8.47
     }
   }
 }

@@ -127,7 +127,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `9.8 ms` | `10.3 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `152` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `155` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*

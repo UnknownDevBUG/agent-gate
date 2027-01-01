@@ -13,14 +13,10 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 
-use crate::config::{Action, Mode};
+use crate::catalog::DEFAULT_SHIMS;
+use crate::config::{Action, Config, Mode};
 use crate::policy::CompiledPolicy;
-use crate::{alerts, audit, config, connectors, proctree, security};
-
-pub const DEFAULT_SHIMS: &[&str] = &[
-    "rm", "git", "curl", "wget", "ssh", "scp", "nc", "chmod", "chown", "sudo", "sh", "bash", "zsh",
-    "python3",
-];
+use crate::{alerts, audit, config, connectors, packs, proctree, security};
 
 const MARKER_START: &str = "# >>> agent-gate shield >>>";
 const MARKER_END: &str = "# <<< agent-gate shield <<<";
@@ -81,14 +77,15 @@ pub fn dispatch(cmd_name: &str) -> ExitCode {
         return exec_real(&real_bin, &args, &clean_path, false);
     }
 
-    // Human interactive fast-path (< 0.1 ms proctree check, zero YAML parse, zero audit noise).
-    let Some(caller) = proctree::detect_ai_caller() else {
+    // Human interactive fast-path (< 0.1 ms proctree check, zero YAML parse on TTY).
+    let (policy_path, is_implicit_global) = resolve_shield_policy();
+    let mode = proctree::resolve_effective_shield_mode(&policy_path);
+    let Some(caller) = proctree::detect_ai_caller_for_mode(mode) else {
         return exec_real(&real_bin, &args, &clean_path, false);
     };
 
     let started = std::time::Instant::now();
-    let policy_path = resolve_shield_policy();
-    let cfg = match config::load(&policy_path) {
+    let cfg = match load_shield_policy(&policy_path, is_implicit_global) {
         Ok(c) => c,
         Err(err) => {
             eprintln!("agent-gate shield: {err:#} (blocking — fail closed)");
@@ -245,26 +242,22 @@ fn disable() -> Result<ExitCode> {
 fn print_status() -> Result<ExitCode> {
     let dir = shims_dir().context("cannot resolve shims directory")?;
     let (active, count, in_path) = status_summary();
-    println!("agent-gate shield status\n");
+    let (policy_path, _) = resolve_shield_policy();
+    let mode = proctree::resolve_effective_shield_mode(&policy_path);
+    let caller = proctree::detect_ai_caller_for_mode(mode);
+    let state = if active { "enabled" } else { "disabled" };
+    let path_msg = if in_path {
+        "yes"
+    } else {
+        "no (restart shell or source ~/.zshenv)"
+    };
+    let who = caller
+        .as_deref()
+        .unwrap_or("human (fast-path pass-through)");
     println!(
-        "state:      {}",
-        if active { "enabled" } else { "disabled" }
-    );
-    println!("shims_dir:  {} ({count} shim(s))", dir.display());
-    println!(
-        "in_PATH:    {}",
-        if in_path {
-            "yes"
-        } else {
-            "no (restart shell or source ~/.zshenv)"
-        }
-    );
-    let caller = proctree::detect_ai_caller();
-    println!(
-        "caller:     {}",
-        caller
-            .as_deref()
-            .unwrap_or("human (fast-path pass-through)")
+        "agent-gate shield status\n\nstate:      {state}\nshims_dir:  {} ({count} shim(s))\nin_PATH:    {path_msg}\nmode:       {}\ncaller:     {who}",
+        dir.display(),
+        mode.as_str()
     );
     let chain = proctree::ancestry(5);
     if !chain.is_empty() {
@@ -279,34 +272,54 @@ fn print_status() -> Result<ExitCode> {
 fn resolve_target_binary(home: &Path) -> PathBuf {
     let installed = home.join(".local/bin/agent-gate");
     if installed.is_file() {
-        return installed;
+        installed
+    } else {
+        std::env::current_exe().unwrap_or(installed)
     }
-    std::env::current_exe().unwrap_or(installed)
 }
 
-fn resolve_shield_policy() -> PathBuf {
+fn resolve_shield_policy() -> (PathBuf, bool) {
     if let Ok(env_p) = std::env::var("AGENT_GATE_POLICY") {
         let trimmed = env_p.trim();
         if !trimmed.is_empty() {
-            return audit::resolve_path(Path::new(trimmed));
+            return (audit::resolve_path(Path::new(trimmed)), false);
         }
     }
     let local = PathBuf::from("agent-gate.yaml");
     if local.exists() {
-        return local;
+        (local, false)
+    } else {
+        (connectors::default_policy_path(), true)
     }
-    connectors::default_policy_path()
+}
+
+/// Fall back to built-in `strict` enforce pack if an outer IDE sandbox denies `~/.config`.
+fn load_shield_policy(policy_path: &Path, is_implicit_global: bool) -> Result<Config> {
+    match config::load(policy_path) {
+        Ok(cfg) => Ok(cfg),
+        Err(err)
+            if is_implicit_global
+                && err.chain().any(|c| {
+                    c.downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+                }) =>
+        {
+            let rendered = packs::render("strict", "enforce")?;
+            serde_yaml_ng::from_str(&rendered).context("cannot parse built-in strict fallback pack")
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn shell_rc_targets(home: &Path) -> Vec<PathBuf> {
-    // Write both `.zshenv` (non-login AI subshells) and `.zprofile` (after macOS path_helper).
+    // `.zshenv` covers non-login AI subshells; `.zprofile` runs after macOS `path_helper`.
     let mut targets = vec![home.join(".zshenv"), home.join(".zprofile")];
-    for extra in [".bashrc", ".profile"] {
-        let p = home.join(extra);
-        if p.exists() {
-            targets.push(p);
-        }
-    }
+    targets.extend(
+        [".bashrc", ".profile"]
+            .into_iter()
+            .map(|n| home.join(n))
+            .filter(|p| p.exists()),
+    );
     targets
 }
 

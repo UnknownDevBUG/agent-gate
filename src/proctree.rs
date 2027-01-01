@@ -6,6 +6,9 @@
 
 use std::path::Path;
 
+use crate::catalog::{AI_ENV_MARKERS, AI_PROCESS_PATTERNS, IDE_HOST_PATTERNS};
+use crate::config::ShieldMode;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ancestor {
     pub pid: u32,
@@ -13,52 +16,67 @@ pub struct Ancestor {
     pub name: String,
 }
 
-/// Standalone AI agent executables/path segments that ALWAYS trigger shield enforcement,
-/// even when the agent spawns a pseudo-terminal (PTY).
-const AI_PROCESS_PATTERNS: &[(&str, &str)] = &[
-    ("antigravity", "antigravity"),
-    ("agy", "antigravity"),
-    ("codex", "codex"),
-    ("claude", "claude"),
-    ("gemini", "gemini"),
-    ("aider", "aider"),
-    ("opencode", "opencode"),
-    ("cline", "cline"),
-    ("goose", "goose"),
-    ("kiro", "kiro"),
-    ("trae", "trae"),
-    ("roo-code", "roo"),
-    ("ollama", "ollama"),
-    ("lmstudio", "lmstudio"),
-    ("copilot-agent", "copilot"),
-    ("mcp-server", "mcp-agent"),
-    ("agent-gate", "agent-gate"),
-];
+/// Parse optional `AGENT_GATE_SHIELD_MODE` env override (`auto` | `non-tty` | `all`).
+pub fn env_shield_mode() -> Option<ShieldMode> {
+    let raw = std::env::var("AGENT_GATE_SHIELD_MODE").ok()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some(ShieldMode::Auto),
+        "non-tty" | "nontty" | "strict" => Some(ShieldMode::NonTty),
+        "all" | "paranoid" => Some(ShieldMode::All),
+        _ => None,
+    }
+}
 
-/// IDE hosts that only count as AI callers when stdin is NOT an interactive human TTY,
-/// so humans typing inside Zed/Cursor/Windsurf integrated terminals pass through freely.
-const IDE_HOST_PATTERNS: &[(&str, &str)] = &[
-    ("cursor", "cursor"),
-    ("windsurf", "windsurf"),
-    ("zed", "zed"),
-];
+/// Resolve effective shield mode without full YAML parse on interactive human fast-path.
+pub fn resolve_effective_shield_mode(policy_path: &Path) -> ShieldMode {
+    if let Some(env_mode) = env_shield_mode() {
+        return env_mode;
+    }
+    if is_stdin_tty() {
+        return ShieldMode::Auto;
+    }
+    let Ok(raw) = std::fs::read_to_string(policy_path) else {
+        return ShieldMode::Auto;
+    };
+    if !raw.contains("non-tty") && !raw.contains("shield:") {
+        return ShieldMode::Auto;
+    }
+    crate::config::load(policy_path)
+        .map(|c| c.shield.mode)
+        .unwrap_or(ShieldMode::Auto)
+}
 
-/// Detect whether the current process was spawned by an AI agent.
-/// Returns `Some(agent_label)` for AI callers or `None` for normal human terminal commands.
-pub fn detect_ai_caller() -> Option<String> {
+/// True when any AI/MCP runtime environment marker is present (behavioral signal for non-TTY).
+pub fn has_ai_env_marker() -> bool {
+    AI_ENV_MARKERS
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// Detect caller using both attribution signals and behavioral `ShieldMode`.
+pub fn detect_ai_caller_for_mode(mode: ShieldMode) -> Option<String> {
     let env_agent = std::env::var("AGENT_GATE_AGENT").ok();
     let forced = std::env::var("AGENT_GATE_SHIELD_FORCE")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let ancestors = ancestry(10);
-    classify_caller(&ancestors, is_stdin_tty(), env_agent.as_deref(), forced)
+    classify_caller_with_signals(
+        &ancestors,
+        is_stdin_tty(),
+        env_agent.as_deref(),
+        has_ai_env_marker(),
+        mode,
+        forced,
+    )
 }
 
 /// Pure classifier separated from OS syscalls for deterministic cross-platform testing.
-pub fn classify_caller(
+pub fn classify_caller_with_signals(
     ancestors: &[Ancestor],
     stdin_tty: bool,
     env_agent: Option<&str>,
+    ai_env_marker: bool,
+    mode: ShieldMode,
     forced: bool,
 ) -> Option<String> {
     if let Some(agent) = env_agent.map(str::trim).filter(|s| !s.is_empty()) {
@@ -94,12 +112,29 @@ pub fn classify_caller(
                 }
             }
         }
+        // Behavioral fallback: unknown or renamed AI process running non-interactively with AI/MCP env.
+        if ai_env_marker {
+            return Some(fallback_label(ancestors, "ai-env"));
+        }
+        // Strict anti-masquerade mode: gate every non-interactive command regardless of process name.
+        if mode == ShieldMode::NonTty {
+            return Some(fallback_label(ancestors, "non-tty"));
+        }
     }
 
-    if forced {
-        return Some("shield".to_string());
+    if mode == ShieldMode::All || forced {
+        return Some(fallback_label(ancestors, "shield"));
     }
     None
+}
+
+fn fallback_label(ancestors: &[Ancestor], default: &str) -> String {
+    ancestors
+        .iter()
+        .map(|a| a.name.to_ascii_lowercase())
+        .find(|n| !matches!(n.as_str(), "sh" | "bash" | "zsh" | "dash" | "fish" | "env"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn extract_external_agent_name(path_lower: &str) -> Option<String> {
@@ -259,6 +294,57 @@ pub fn ancestry(_max_depth: usize) -> Vec<Ancestor> {
     Vec::new()
 }
 
+/// Read current process RSS in KiB without spawning subprocesses (`ps`).
+#[cfg(target_os = "macos")]
+pub fn current_rss_kb() -> Option<u64> {
+    use std::ffi::c_void;
+
+    const PROC_PIDTASKINFO: i32 = 4;
+    const TASKINFO_SIZE: i32 = 96;
+
+    extern "C" {
+        fn getpid() -> i32;
+        fn proc_pidinfo(
+            pid: i32,
+            flavor: i32,
+            arg: u64,
+            buffer: *mut c_void,
+            buffersize: i32,
+        ) -> i32;
+    }
+
+    let mut buf = [0u8; 128];
+    let n = unsafe {
+        proc_pidinfo(
+            getpid(),
+            PROC_PIDTASKINFO,
+            0,
+            buf.as_mut_ptr() as *mut c_void,
+            TASKINFO_SIZE,
+        )
+    };
+    if n < 16 {
+        return None;
+    }
+    // `proc_taskinfo.pti_resident_size` sits at byte offset 8 (u64 bytes).
+    let bytes = u64::from_ne_bytes([
+        buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+    ]);
+    Some(bytes / 1024)
+}
+
+#[cfg(target_os = "linux")]
+pub fn current_rss_kb() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    Some(pages * 4)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn current_rss_kb() -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,7 +367,8 @@ mod tests {
             anc("zed", "/Applications/Zed.app/Contents/MacOS/zed"),
         ];
         assert_eq!(
-            classify_caller(&agy_in_zed, true, None, false).as_deref(),
+            classify_caller_with_signals(&agy_in_zed, true, None, false, ShieldMode::Auto, false)
+                .as_deref(),
             Some("antigravity")
         );
 
@@ -289,7 +376,10 @@ mod tests {
             anc("zsh", "/bin/zsh"),
             anc("zed", "/Applications/Zed.app/Contents/MacOS/zed"),
         ];
-        assert_eq!(classify_caller(&human_in_zed, true, None, false), None);
+        assert_eq!(
+            classify_caller_with_signals(&human_in_zed, true, None, false, ShieldMode::Auto, false),
+            None
+        );
 
         // Non-TTY background tool from Cursor/Zed is still caught.
         let bg_cursor = vec![
@@ -297,7 +387,8 @@ mod tests {
             anc("Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor"),
         ];
         assert_eq!(
-            classify_caller(&bg_cursor, false, None, false).as_deref(),
+            classify_caller_with_signals(&bg_cursor, false, None, false, ShieldMode::Auto, false)
+                .as_deref(),
             Some("cursor")
         );
     }
@@ -309,13 +400,15 @@ mod tests {
             "/home/dev/.local/share/zed/external_agents/future-bot-acp/v2/agent-bin",
         )];
         assert_eq!(
-            classify_caller(&future, true, None, false).as_deref(),
+            classify_caller_with_signals(&future, true, None, false, ShieldMode::Auto, false)
+                .as_deref(),
             Some("future-bot")
         );
 
         let codex = vec![anc("codex", "/opt/homebrew/bin/codex")];
         assert_eq!(
-            classify_caller(&codex, true, None, false).as_deref(),
+            classify_caller_with_signals(&codex, true, None, false, ShieldMode::Auto, false)
+                .as_deref(),
             Some("codex")
         );
 
@@ -326,7 +419,45 @@ mod tests {
                 "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             ),
         ];
-        assert_eq!(classify_caller(&human_term, true, None, false), None);
+        assert_eq!(
+            classify_caller_with_signals(&human_term, true, None, true, ShieldMode::Auto, false),
+            None
+        );
+    }
+
+    #[test]
+    fn behavioral_signals_catch_masquerading_and_unknown_ai_binaries() {
+        let disguised = vec![
+            anc("sh", "/bin/sh"),
+            anc("totally-normal-helper", "/tmp/totally-normal-helper"),
+        ];
+        // Unknown/masquerading process with AI/MCP env in non-TTY is caught in default `auto` mode.
+        assert_eq!(
+            classify_caller_with_signals(&disguised, false, None, true, ShieldMode::Auto, false)
+                .as_deref(),
+            Some("totally-normal-helper")
+        );
+        // Even with zero AI env vars, `non-tty` mode catches any masquerading non-interactive process.
+        assert_eq!(
+            classify_caller_with_signals(&disguised, false, None, false, ShieldMode::NonTty, false)
+                .as_deref(),
+            Some("totally-normal-helper")
+        );
+        // Human interactive TTY still passes fast under `non-tty` mode.
+        let human = vec![
+            anc("zsh", "/bin/zsh"),
+            anc("iTerm2", "/Applications/iTerm.app/iTerm2"),
+        ];
+        assert_eq!(
+            classify_caller_with_signals(&human, true, None, false, ShieldMode::NonTty, false),
+            None
+        );
+        // `all` mode gates even interactive TTY invocations.
+        assert_eq!(
+            classify_caller_with_signals(&human, true, None, false, ShieldMode::All, false)
+                .as_deref(),
+            Some("iterm2")
+        );
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -335,5 +466,6 @@ mod tests {
         let chain = ancestry(6);
         assert!(!chain.is_empty(), "expected at least one ancestor process");
         assert!(chain.iter().all(|a| a.pid > 1));
+        assert!(current_rss_kb().is_some_and(|kb| kb > 0));
     }
 }

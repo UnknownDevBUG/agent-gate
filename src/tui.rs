@@ -94,16 +94,19 @@ pub struct Entry {
     pub command: String,
 }
 
-/// Load audit entries newest-first so operators immediately see live activity.
+/// Load audit entries newest-first via streaming `BufReader` (no whole-file String allocation).
 pub fn load(path: &Path) -> Vec<Entry> {
-    let Ok(text) = fs::read_to_string(path) else {
+    use std::io::{BufRead, BufReader};
+
+    let Ok(file) = fs::File::open(path) else {
         return Vec::new();
     };
-    let mut entries: Vec<Entry> = text
+    let mut entries: Vec<Entry> = BufReader::new(file)
         .lines()
+        .map_while(Result::ok)
         .filter(|line| !line.trim().is_empty())
         .filter_map(|line| {
-            let value: Value = serde_json::from_str(line).ok()?;
+            let value: Value = serde_json::from_str(&line).ok()?;
             let source = str_field(&value, "source", "hook");
             let agent = value
                 .get("agent")
@@ -527,27 +530,9 @@ fn file_signature(path: &Path) -> Option<(u64, SystemTime)> {
     Some((meta.len(), mtime))
 }
 
-/// Read current process RSS in KiB without external crates.
+/// Read current process RSS in KiB without spawning subprocesses (`ps`).
 fn current_rss_kb() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let statm = fs::read_to_string("/proc/self/statm").ok()?;
-        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-        Some(pages * 4)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let pid = std::process::id().to_string();
-        let out = std::process::Command::new("ps")
-            .args(["-o", "rss=", "-p", &pid])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        None
-    }
+    crate::proctree::current_rss_kb()
 }
 
 fn reload_data(audit_path: &Path, traffic_path: &Path, app: &mut AppState) {

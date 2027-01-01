@@ -51,7 +51,7 @@ cargo test --features ast
 | `src/mcp_wrap.rs` | universal JSON, Zed JSONC, and Codex TOML MCP discovery and `mcp-wrap` / `--undo` |
 | `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
 | `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, `self_protect`, workspace jail, `ASI06` memory guard, circuit breaker |
-| `src/proctree.rs` | zero-spawn native parent process-tree inspection (macOS `libSystem` / Linux `/proc`) for AI attribution |
+| `src/proctree.rs` | zero-spawn native parent process-tree & behavioral AI attribution (macOS `libSystem` / Linux `/proc`) |
 | `src/protocol.rs` | universal PreToolUse & PostToolUse payload extraction and native response formatting |
 | `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) with redaction |
 | `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
@@ -67,19 +67,22 @@ cargo test --features ast
 | `src/proxy/usage.rs` | provider token usage extraction for Anthropic, OpenAI, Gemini, and Ollama |
 | `src/proxy/tests.rs` | unit tests for proxy DLP, streaming, and ephemeral lifecycle |
 | `src/broker.rs` | in-memory Secret Broker (`run --broker`, `ASI03`) replacing child env keys with `AG_TOK_*` dummy tokens |
+| `src/catalog.rs` | single source of truth for shared domain catalogs (`SKIP_DIRS`, instruction surfaces, shims, AI process patterns, broker defaults) |
 | `src/sandbox/mod.rs` | OS-level kernel sandbox orchestration (`sandbox --no-net` / `--allow-host`) |
 | `src/sandbox/macos.rs` | macOS Seatbelt (`sandbox-exec`) profile builder and single-port egress restriction |
 | `src/sandbox/linux.rs` | Linux `bubblewrap` (`bwrap`) sandbox argument builder and fail-closed guards |
 | `src/egress.rs` | ephemeral loopback HTTP `CONNECT` / HTTP egress bridge with SSRF and DNS-rebinding guards |
+| `src/http_wire.rs` | shared `httparse`-backed HTTP/1.1 wire reader (bounded headers/body + chunked decoding) for `proxy` and `mcp-http-proxy` |
 | `src/impact.rs` | OWASP Agentic Top 10 (`ASI01`–`ASI10`) classification, blast-radius impact, and Posture Grade (`A`–`F`) |
 | `src/report.rs` | redacted guard & token report exporter (`text`, `json`, `csv`, `md`, `sarif`, `--pdf`) |
 | `src/report_html.rs` | print-ready A4 HTML audit report generator (Booktabs layout, inline SVG, `script-src 'none'`) |
 | `src/shell.rs` | `wrap` / `run` and `shell` shim (`-c`, script files, piped `-s`, startup env scrub) |
-| `src/shield.rs` | vendor-agnostic Universal PATH Shield (`shield enable\|disable\|status`, multi-call `argv[0]` dispatch) |
+| `src/shield.rs` | vendor-agnostic Universal PATH Shield (`shield enable\|disable\|status`, behavioral `auto`/`non-tty`/`all` modes, multi-call `argv[0]` dispatch) |
 | `src/ast.rs` | semantic `rm`/`git` argument normalization and optional `tree-sitter-bash` AST expansion |
 | `src/approval.rs` | Telegram out-of-band approval, fails closed |
 | `src/audit.rs` | hash-chained SHA-256 audit JSONL, O(1) reverse-seek `tail`, verification, redaction, atomic pruning |
-| `src/scan.rs` | pre-install and repo scanner for `SKILL.md`, hooks, MCP configs, and Unicode smuggling |
+| `src/scan/mod.rs` | single-pass `RegexSet` secret/injection/Unicode scanner (`scan`, `scan-installed`, `scan-repo`, `scan_text`) |
+| `src/scan/discover.rs` | vendor-agnostic structural discovery for dot-dir configs (JSON/JSONC/TOML), skills, hooks, and MCP servers |
 | `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
 | `src/tui.rs` | Live Monitor event loop and Guard tab |
 | `src/tui_report.rs` | Live Monitor Report tab (Posture Grade, OWASP summary, in-TUI export) |

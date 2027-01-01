@@ -29,6 +29,7 @@ const KNOWN_TOP_KEYS: &[&str] = &[
     "sandbox",
     "broker",
     "taint",
+    "shield",
     "rules",
 ];
 
@@ -256,6 +257,42 @@ impl TaintConfig {
     }
 }
 
+/// Behavioral detection mode for Universal PATH Shield (`agent-gate shield`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShieldMode {
+    /// Detect known AI/IDE ancestors, external agent registries, and non-TTY AI env markers.
+    #[default]
+    Auto,
+    /// Gate every non-interactive (non-TTY) command regardless of process name (anti-masquerade).
+    NonTty,
+    /// Gate every shimmed command even in interactive terminals.
+    All,
+}
+
+impl ShieldMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShieldMode::Auto => "auto",
+            ShieldMode::NonTty => "non-tty",
+            ShieldMode::All => "all",
+        }
+    }
+}
+
+/// Universal PATH Shield settings (`shield:` in `agent-gate.yaml`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ShieldConfig {
+    pub mode: ShieldMode,
+}
+
+impl ShieldConfig {
+    fn is_default(&self) -> bool {
+        self.mode == ShieldMode::Auto
+    }
+}
+
 /// Loop circuit breaker: stops runaway agents repeating identical commands.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -321,6 +358,8 @@ pub struct Config {
     pub broker: BrokerConfig,
     #[serde(default, skip_serializing_if = "TaintConfig::is_default")]
     pub taint: TaintConfig,
+    #[serde(default, skip_serializing_if = "ShieldConfig::is_default")]
+    pub shield: ShieldConfig,
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
@@ -456,6 +495,7 @@ impl Default for Config {
             sandbox: SandboxConfig::default(),
             broker: BrokerConfig::default(),
             taint: TaintConfig::default(),
+            shield: ShieldConfig::default(),
             rules: Vec::new(),
         }
     }
@@ -632,6 +672,11 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
             child.taint
         } else {
             parent.taint
+        },
+        shield: if has("shield") {
+            child.shield
+        } else {
+            parent.shield
         },
         rules,
     }

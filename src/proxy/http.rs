@@ -1,11 +1,12 @@
 //! HTTP/1.1 request parsing, upstream routing, streaming SSE relay, and response writing.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde_json::Value;
 
+use crate::http_wire::{self, HttpReadOutcome};
 use crate::protocol;
 
 use super::usage::{extract_usage, SseUsageAccumulator};
@@ -28,65 +29,25 @@ pub(super) struct RelayedResponse {
     pub cache_tokens: u64,
 }
 
-/// Parse an HTTP/1.1 request from `client`. Returns `Ok(None)` when the client closed cleanly
-/// or after writing an immediate 400/413 error response.
+/// Parse an HTTP/1.1 request from `client` via shared `httparse`-backed `http_wire`.
 pub(super) fn read_http_request(client: &mut TcpStream) -> Result<Option<ParsedRequest>> {
-    let mut reader = BufReader::new(client.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(None);
-    }
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        write_simple(client, 400, "Bad Request", "malformed HTTP request")?;
-        return Ok(None);
-    }
-    let method = parts[0].to_string();
-    let raw_path = parts[1].to_string();
-
-    let mut headers: Vec<(String, String)> = Vec::new();
-    let mut content_length: usize = 0;
-    let mut is_chunked = false;
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line == "\r\n" || line == "\n" {
-            break;
+    match http_wire::read_http1_request(client, MAX_REQUEST_BYTES)? {
+        HttpReadOutcome::Eof => Ok(None),
+        HttpReadOutcome::Malformed => {
+            write_simple(client, 400, "Bad Request", "malformed HTTP request")?;
+            Ok(None)
         }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_string();
-            let val = v.trim().to_string();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = val.parse().unwrap_or(0);
-            } else if key.eq_ignore_ascii_case("transfer-encoding")
-                && val.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
-            }
-            headers.push((key, val));
-        }
-    }
-
-    let body = if is_chunked {
-        read_chunked(&mut reader)?
-    } else if content_length > 0 {
-        if content_length > MAX_REQUEST_BYTES {
+        HttpReadOutcome::TooLarge => {
             write_simple(client, 413, "Payload Too Large", "request too large")?;
-            return Ok(None);
+            Ok(None)
         }
-        let mut buf = vec![0u8; content_length];
-        reader.read_exact(&mut buf)?;
-        buf
-    } else {
-        Vec::new()
-    };
-
-    Ok(Some(ParsedRequest {
-        method,
-        raw_path,
-        headers,
-        body,
-    }))
+        HttpReadOutcome::Ready(req) => Ok(Some(ParsedRequest {
+            method: req.method,
+            raw_path: req.path,
+            headers: req.headers,
+            body: req.body,
+        })),
+    }
 }
 
 pub(super) fn relay_ureq_response(
@@ -177,32 +138,6 @@ pub(super) fn relay_ureq_response(
         output_tokens,
         cache_tokens,
     })
-}
-
-fn read_chunked<R: BufRead>(reader: &mut R) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let mut size_line = String::new();
-        if reader.read_line(&mut size_line)? == 0 {
-            break;
-        }
-        let hex = size_line.trim().split(';').next().unwrap_or("");
-        let chunk_len = usize::from_str_radix(hex, 16).unwrap_or(0);
-        if chunk_len == 0 {
-            let mut trailer = String::new();
-            let _ = reader.read_line(&mut trailer);
-            break;
-        }
-        if out.len().saturating_add(chunk_len) > MAX_REQUEST_BYTES {
-            bail!("chunked request exceeds max size");
-        }
-        let mut chunk = vec![0u8; chunk_len];
-        reader.read_exact(&mut chunk)?;
-        out.extend_from_slice(&chunk);
-        let mut crlf = [0u8; 2];
-        let _ = reader.read_exact(&mut crlf);
-    }
-    Ok(out)
 }
 
 pub(super) fn write_simple(

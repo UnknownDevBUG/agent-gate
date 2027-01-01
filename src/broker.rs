@@ -9,22 +9,12 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::catalog::DEFAULT_BROKER_BINDINGS as DEFAULT_BINDINGS;
 use crate::config::BrokerConfig;
 use crate::proxy::host_is_allowed;
 
 pub const TOKEN_PREFIX: &str = "AG_TOK_";
 const TOKEN_HEX_LEN: usize = 32;
-
-const DEFAULT_BINDINGS: &[(&str, &[&str])] = &[
-    ("ANTHROPIC_API_KEY", &["api.anthropic.com"]),
-    ("OPENAI_API_KEY", &["api.openai.com"]),
-    ("DEEPSEEK_API_KEY", &["api.deepseek.com"]),
-    ("OPENROUTER_API_KEY", &["openrouter.ai"]),
-    ("GEMINI_API_KEY", &["generativelanguage.googleapis.com"]),
-    ("GOOGLE_API_KEY", &["generativelanguage.googleapis.com"]),
-    ("GITHUB_TOKEN", &["api.github.com", "github.com"]),
-    ("GH_TOKEN", &["api.github.com", "github.com"]),
-];
 
 struct BoundSecret {
     env_var: String,

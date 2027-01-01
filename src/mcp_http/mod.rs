@@ -202,7 +202,7 @@ fn handle_connection(mut client: TcpStream, state: &SharedState) -> Result<()> {
         .set_write_timeout(Some(Duration::from_secs(120)))
         .ok();
 
-    let Some(req) = inspect::read_http_request(&mut client)? else {
+    let Some(req) = inspect::read_mcp_http_request(&mut client)? else {
         return Ok(());
     };
     let session_id = extract_session_id(&req.headers);

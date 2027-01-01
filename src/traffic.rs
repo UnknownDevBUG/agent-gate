@@ -129,12 +129,16 @@ pub fn load_all(
 }
 
 pub fn load_jsonl(path: &Path) -> Vec<TrafficRecord> {
-    let Ok(text) = fs::read_to_string(path) else {
+    use std::io::{BufRead, BufReader};
+
+    let Ok(file) = fs::File::open(path) else {
         return Vec::new();
     };
-    text.lines()
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<TrafficRecord>(l).ok())
+        .filter_map(|l| serde_json::from_str::<TrafficRecord>(&l).ok())
         .collect()
 }
 

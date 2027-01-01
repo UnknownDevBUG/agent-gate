@@ -199,7 +199,6 @@ def main() -> int:
         "mcp.rs": 800,
         "policy.rs": 620,
         "report.rs": 720,
-        "scan.rs": 670,
         "tui.rs": 1220,
         "tui_views.rs": 600,
     }
@@ -230,6 +229,40 @@ def main() -> int:
             errors.append(f"CONTRIBUTING.md Layout missing source module `{missing}`")
         for stale in sorted(listed_modules - real_modules):
             errors.append(f"CONTRIBUTING.md Layout references non-existent module `{stale}`")
+
+    # Automated recurrence-prevention guards (STD-ARCHITECTURE Section 3.1):
+    # 1. No subprocess `Command::new("ps")` anywhere in production src/ (use native proctree).
+    # 2. Single HTTP/1.1 wire parser (src/http_wire.rs only; no duplicate hand-rolled parsers).
+    # 3. Single SKIP_DIRS catalog (src/catalog.rs only; no copy-pasted directory lists).
+    # 4. Streaming BufReader on hot log loaders (no whole-file read_to_string in tui::load / audit::verify_chain).
+    http_parser_files: list[str] = []
+    skip_dirs_files: list[str] = []
+    for src_file in sorted(src_root.rglob("*.rs")):
+        rel = src_file.relative_to(src_root).as_posix()
+        if src_file.name == "tests.rs":
+            continue
+        prod = re.split(r"\n#\[cfg\(test\)\]\s*\nmod\s+", src_file.read_text(encoding="utf-8"), maxsplit=1)[0]
+        if 'Command::new("ps")' in prod:
+            errors.append(f"src/{rel} spawns `ps` subprocess (use crate::proctree native OS API)")
+        if re.search(r"fn\s+read_http1?_request\b", prod) and rel != "http_wire.rs" and rel != "proxy/http.rs":
+            http_parser_files.append(f"src/{rel}")
+        if re.search(r"const\s+SKIP_DIRS\s*:", prod) and rel != "catalog.rs":
+            skip_dirs_files.append(f"src/{rel}")
+    for dup in http_parser_files:
+        errors.append(f"{dup} duplicates HTTP request parser (delegate to crate::http_wire)")
+    for dup in skip_dirs_files:
+        errors.append(f"{dup} duplicates const SKIP_DIRS (import crate::catalog::SKIP_DIRS)")
+
+    tui_rs = src_root / "tui.rs"
+    if tui_rs.exists():
+        m_load = re.search(r"pub fn load\([^)]*\) -> Vec<Entry> \{(.*?)\n\}", tui_rs.read_text(encoding="utf-8"), re.S)
+        if m_load and "read_to_string" in m_load.group(1):
+            errors.append("src/tui.rs::load uses fs::read_to_string (must stream via BufReader)")
+    audit_rs = src_root / "audit.rs"
+    if audit_rs.exists():
+        m_vc = re.search(r"pub fn verify_chain\([^)]*\) -> Result<ChainVerifyReport> \{(.*?)\n\}", audit_rs.read_text(encoding="utf-8"), re.S)
+        if m_vc and "read_to_string" in m_vc.group(1):
+            errors.append("src/audit.rs::verify_chain uses fs::read_to_string (must stream via BufReader)")
 
     if errors:
         for e in errors:

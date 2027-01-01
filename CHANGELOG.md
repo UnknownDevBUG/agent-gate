@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Interactive TUI `[4] Report` Tab (`src/tui_report.rs`):**
+  - Displays live Posture Grade (`A`–`F`), audit hash-chain status, OWASP Agentic Top 10 (`ASI01`–`ASI10`) bars, and prevented incidents inside `agent-gate tui`. Exports HTML, PDF, Markdown, SARIF, CSV, JSON, and text directly from the TUI even when the policy file is OS-locked.
+- **Universal PATH Shield & Native Antigravity / Codex Connectors (`agent-gate shield`, `src/shield.rs`, `src/proctree.rs`, `src/connector_hooks.rs`, ADR-0005):**
+  - Installs multi-call `argv[0]` symlinks in `~/.local/share/agent-gate/shims` with zero-spawn parent process-tree inspection (macOS `libSystem` / Linux `/proc`). Human interactive TTY commands pass through in `< 0.1 ms` without parsing YAML, while commands from any AI agent flow through `security::evaluate`.
+  - Adds behavioral `shield.mode` (`auto` | `non-tty` | `all`, YAML `shield:` or `AGENT_GATE_SHIELD_MODE`) plus non-TTY AI/MCP environment-marker detection so unknown or renamed binaries cannot evade by process name.
+  - Adds native hook connectors for Antigravity (`~/.gemini/config/hooks.json`) and Codex CLI (`~/.codex/hooks.json`), and falls back to the built-in `strict` enforce pack in memory when an outer IDE sandbox blocks reading `~/.config/agent-gate.yaml`.
+- **Vendor-Agnostic Structural Discovery Scanner (`src/scan/{mod,discover}.rs`):**
+  - Replaces hardcoded vendor directory lists in `scan-installed` and `scan-repo` with bounded structural discovery across dot-directories and JSON/JSONC/TOML config signatures (`hooks`, `mcpServers`, `context_servers`, `mcp_servers`, `*_BASE_URL`, skills/rules/instruction files), catching both future AI clients and disguised/renamed folders.
+
+### Changed
+
+- **Anti-NIH Consolidation & Shared Catalog (`src/http_wire.rs`, `src/catalog.rs`, `src/audit.rs`, `src/tui.rs`):**
+  - Replaced the hand-rolled SHA-256 implementation with `sha2` and unified HTTP/1.1 framing across `proxy` and `mcp-http-proxy` onto a single `httparse`-backed reader (`src/http_wire.rs`).
+  - Consolidated shared constants (`SKIP_DIRS`, `DEFAULT_SHIMS`, instruction files, AI process/env patterns, default broker bindings) into `src/catalog.rs`.
+  - Replaced `Command::new("ps")` in `src/tui.rs` with native `proctree::current_rss_kb()`, switched `tui::load`, `audit::verify_chain`, and `traffic::load_jsonl` to streaming `BufReader`, and switched `scan::find_secret_rules` / `scan_str_into` to single-pass `RegexSet`.
+  - Added mechanical recurrence guards in `scripts/version-check.py` and expanded `docs/standards/docs-impact-matrix.md` to cover all new source modules.
+
 ## [2.0.0] - 2027-01-01
 
 ### Added

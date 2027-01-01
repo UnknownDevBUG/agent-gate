@@ -71,6 +71,13 @@ traffic:
 #   deny_read:
 #     - ~/Documents/keys
 
+# Optional Universal PATH Shield detection mode (`agent-gate shield enable`):
+#   auto    - known AI/IDE ancestors, external agent registries, and non-TTY AI env markers (default)
+#   non-tty - gate every non-interactive command regardless of process name (anti-masquerade)
+#   all     - gate every shimmed command even in interactive terminals
+# shield:
+#   mode: auto
+
 # Out-of-band approval for `ask` rules (optional).
 # Without this block, `ask` = block (fail closed).
 # The bot token is read from the environment — never put it in this file.

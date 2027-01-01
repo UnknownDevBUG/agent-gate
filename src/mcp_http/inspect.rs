@@ -8,6 +8,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::config::{Action, Config, Mode};
+use crate::http_wire::{self, HttpReadOutcome};
 use crate::mcp::mcp_block_response;
 use crate::mcp_extract::collect_string_leaves;
 use crate::policy::Evaluation;
@@ -16,62 +17,34 @@ use crate::{alerts, audit, scan, security, taint};
 
 use super::{ParsedHttpRequest, SharedState, MAX_HTTP_MCP_BYTES};
 
-pub(super) fn read_http_request(client: &mut TcpStream) -> Result<Option<ParsedHttpRequest>> {
-    let mut reader = BufReader::new(client.try_clone()?);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line)? == 0 {
-        return Ok(None);
-    }
-    let parts: Vec<&str> = req_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        write_json_response(
-            client,
-            400,
-            "Bad Request",
-            &mcp_error_json(&Value::Null, -32600, "malformed HTTP request"),
-        )?;
-        return Ok(None);
-    }
-    let method = parts[0].to_string();
-    let path = parts[1].to_string();
-
-    let mut headers = Vec::new();
-    let mut content_length: usize = 0;
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line == "\r\n" || line == "\n" {
-            break;
+pub(super) fn read_mcp_http_request(client: &mut TcpStream) -> Result<Option<ParsedHttpRequest>> {
+    match http_wire::read_http1_request(client, MAX_HTTP_MCP_BYTES)? {
+        HttpReadOutcome::Eof => Ok(None),
+        HttpReadOutcome::Malformed => {
+            write_json_response(
+                client,
+                400,
+                "Bad Request",
+                &mcp_error_json(&Value::Null, -32600, "malformed HTTP request"),
+            )?;
+            Ok(None)
         }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_string();
-            let val = v.trim().to_string();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = val.parse().unwrap_or(0);
-            }
-            headers.push((key, val));
+        HttpReadOutcome::TooLarge => {
+            write_json_response(
+                client,
+                413,
+                "Payload Too Large",
+                &mcp_error_json(&Value::Null, -32600, "MCP request exceeds 4 MiB limit"),
+            )?;
+            Ok(None)
         }
+        HttpReadOutcome::Ready(req) => Ok(Some(ParsedHttpRequest {
+            method: req.method,
+            path: req.path,
+            headers: req.headers,
+            body: req.body,
+        })),
     }
-
-    if content_length > MAX_HTTP_MCP_BYTES {
-        write_json_response(
-            client,
-            413,
-            "Payload Too Large",
-            &mcp_error_json(&Value::Null, -32600, "MCP request exceeds 4 MiB limit"),
-        )?;
-        return Ok(None);
-    }
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
-    }
-    Ok(Some(ParsedHttpRequest {
-        method,
-        path,
-        headers,
-        body,
-    }))
 }
 
 pub(super) fn write_json_response(

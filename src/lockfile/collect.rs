@@ -12,45 +12,11 @@ use jsonc_parser::JsonValue;
 use serde_json::Value;
 
 use crate::audit;
+use crate::catalog::{
+    GLOBAL_SKILL_DIRS, WORKSPACE_INSTRUCTION_FILES, WORKSPACE_MCP_FILES, WORKSPACE_SKILL_DIRS,
+};
 
 use super::{command_sha256, tool_schema_sha256, unwrap_proxy_cmd, LockedMcpServer, Lockfile};
-
-const WORKSPACE_INSTRUCTION_FILES: &[&str] = &[
-    "CLAUDE.md",
-    "AGENTS.md",
-    "GEMINI.md",
-    "MEMORY.md",
-    ".cursorrules",
-    ".clinerules",
-    ".windsurfrules",
-    ".github/copilot-instructions.md",
-];
-
-const WORKSPACE_SKILL_DIRS: &[&str] = &[
-    "skills",
-    ".claude/skills",
-    ".claude/rules",
-    ".codex/skills",
-    ".cline/skills",
-    ".cursor/rules",
-    ".agents/skills",
-];
-
-const WORKSPACE_MCP_FILES: &[&str] = &[
-    ".mcp.json",
-    ".claude.json",
-    ".cursor/mcp.json",
-    ".vscode/mcp.json",
-    ".zed/settings.json",
-    ".codex/config.toml",
-];
-
-const GLOBAL_SKILL_DIRS: &[&str] = &[
-    ".claude/skills",
-    ".codex/skills",
-    ".cline/skills",
-    ".agents/skills",
-];
 
 pub(super) fn collect_snapshot(
     cwd: &Path,

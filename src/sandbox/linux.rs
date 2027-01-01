@@ -149,16 +149,7 @@ fn exec_bwrap(args: &[String], policy_abs: &Path, command: &[String]) -> Result<
 fn collect_workspace_secret_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     const MAX_DEPTH: usize = 8;
     const MAX_SECRET_FILES: usize = 256;
-    const SKIP_DIRS: &[&str] = &[
-        ".git",
-        "node_modules",
-        "target",
-        "vendor",
-        ".venv",
-        "venv",
-        "dist",
-        "build",
-    ];
+    use crate::catalog::SKIP_DIRS;
     if depth > MAX_DEPTH || out.len() >= MAX_SECRET_FILES {
         return;
     }

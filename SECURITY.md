@@ -30,15 +30,15 @@ If you discover a security issue in `agent-gate`:
 
 ### In-scope vulnerabilities
 
-- **Policy bypass** — a command that should trigger `block` or `ask` passes as `allow`
+- **Policy bypass:** a command that should trigger `block` or `ask` passes as `allow`
   (including bash AST bypasses when built with `--features ast`).
-- **Fail open** — an error condition (missing policy, malformed JSON, invalid regex,
+- **Fail open:** an error condition (missing policy, malformed JSON, invalid regex,
   approval error, busy lock, or timeout) resolves to `allow` instead of blocking.
-- **Secret leak** — bot tokens, webhook URLs, or credentials leak into `audit.jsonl`,
+- **Secret leak:** bot tokens, webhook URLs, or credentials leak into `audit.jsonl`,
   stderr, Telegram approval messages, or webhook alerts.
-- **Approval spoofing or replay** — an out-of-band approval succeeds from a mismatched
+- **Approval spoofing or replay:** an out-of-band approval succeeds from a mismatched
   `chat_id`, an unlisted user when `allowed_user_ids` is configured, or a replayed callback.
-- **Parser crash / DoS** — untrusted hook JSON, MCP JSON-RPC payloads, or shell input
+- **Parser crash / DoS:** untrusted hook JSON, MCP JSON-RPC payloads, or shell input
   panics `agent-gate` or causes unbounded resource use.
 
 ### Out-of-scope (known architectural limits)

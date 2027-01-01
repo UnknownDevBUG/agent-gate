@@ -123,7 +123,7 @@ fn draw_token_header(frame: &mut Frame, area: Rect, app: &AppState) {
             )),
         ]),
         Line::from(vec![
-            Span::styled("BG idle burn (24h): ", bg_style),
+            Span::styled("BG idle burn (24h) - ", bg_style),
             Span::styled(
                 format!(
                     "{} tok ({} calls, idle>{}m)",
@@ -313,7 +313,7 @@ fn draw_token_detail(frame: &mut Frame, area: Rect, app: &AppState) {
             )
         })
         .unwrap_or_else(|| {
-            "no token/traffic entries yet — start `agent-gate proxy` or use a hooked CLI agent".to_string()
+            "no token/traffic entries yet: start `agent-gate proxy` or use a hooked CLI agent".to_string()
         });
     frame.render_widget(
         Paragraph::new(text).wrap(Wrap { trim: false }).block(
@@ -345,7 +345,7 @@ pub fn draw_settings_tab(frame: &mut Frame, area: Rect, app: &AppState) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(format!(
-                " {} — read-only at OS level. Run `agent-gate unlock` to edit.",
+                " {}: read-only at OS level. Run `agent-gate unlock` to edit.",
                 app.policy_path.display()
             )),
         ])
@@ -362,7 +362,7 @@ pub fn draw_settings_tab(frame: &mut Frame, area: Rect, app: &AppState) {
                 " {}  {}",
                 app.policy_path.display(),
                 if app.settings_dirty {
-                    "(unsaved — press s to save)"
+                    "(unsaved: press s to save)"
                 } else {
                     "(in sync)"
                 }
@@ -504,7 +504,7 @@ pub fn draw_about_modal(frame: &mut Frame) {
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw("  —  Single-binary AI agent security gate & token monitor"),
+            Span::raw(" :  Single-binary AI agent security gate & token monitor"),
         ]),
         Line::from(""),
         Line::from(vec![

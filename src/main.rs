@@ -75,7 +75,7 @@ enum Command {
         /// Built-in policy pack: default, strict, or paranoid
         #[arg(long, default_value = "strict")]
         pack: String,
-        /// Target agent(s): all, claude, cursor, gemini, antigravity, codex, windsurf, or custom connector name
+        /// Target agent(s) - all, claude, cursor, gemini, antigravity, codex, windsurf, or custom connector name
         #[arg(long, default_value = "all")]
         agent: String,
         /// Also auto-discover and wrap all stdio MCP servers across installed clients
@@ -87,7 +87,7 @@ enum Command {
     },
     /// Remove agent-gate hooks from AI agent configurations
     Unhook {
-        /// Target agent(s): all, claude, cursor, gemini, windsurf, or custom connector name
+        /// Target agent(s) - all, claude, cursor, gemini, windsurf, or custom connector name
         #[arg(long, default_value = "all")]
         agent: String,
         /// Preview changes without modifying any files
@@ -792,7 +792,7 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
             evaluation = Evaluation {
                 action: Action::Block,
                 rule: Some("audit-fail-closed".to_string()),
-                reason: Some(format!("audit log unavailable (fail closed): {err}")),
+                reason: Some(format!("audit log unavailable (fail closed) - {err}")),
             };
         }
     }
@@ -876,7 +876,7 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
                 .unwrap_or_else(|| "<none>".to_string());
             eprintln!(
                 "agent-gate: approval required for command: {safe_cmd}. Rule: {}. Reason: {}. \
-                 No approval granted — blocking (fail closed).",
+                 No approval granted: blocking (fail closed).",
                 evaluation.rule.as_deref().unwrap_or("-"),
                 evaluation.reason.as_deref().unwrap_or("-")
             );

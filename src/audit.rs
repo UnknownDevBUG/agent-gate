@@ -114,7 +114,7 @@ fn append_with_lock_timeout(
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create audit directory {}", parent.display()))?;
     }
-    // Fail closed if the OS kernel lock cannot be acquired — never append an unlocked hash entry.
+    // Fail closed if the OS kernel lock cannot be acquired: never append an unlocked hash entry.
     let mut lock_os = path.as_os_str().to_os_string();
     lock_os.push(".lock");
     let _lock = KernelFileLock::acquire_until(
@@ -316,7 +316,7 @@ pub fn verify_chain(path: &Path) -> Result<ChainVerifyReport> {
                 if let Some(exp) = expected_prev.as_deref() {
                     if got_prev != exp {
                         report.errors.push(format!(
-                            "line {line_no}: broken chain (prev_hash mismatch — entry deleted or reordered)"
+                            "line {line_no}: broken chain (prev_hash mismatch: entry deleted or reordered)"
                         ));
                     }
                     expected_prev = Some(got_hash.to_string());
@@ -736,7 +736,7 @@ mod tests {
         assert!(ok_rep.is_ok(), "errors: {:?}", ok_rep.errors);
         assert_eq!(ok_rep.verified_lines, 3);
 
-        // Tamper line 2 (`block` -> `allow`): chain verifier must catch it.
+        // Tamper line 2 (`block` -> `allow`) - chain verifier must catch it.
         let tampered = fs::read_to_string(&path)
             .unwrap()
             .replace("rm -rf /", "echo ok");

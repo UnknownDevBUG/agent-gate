@@ -1,9 +1,9 @@
 //! Provider-agnostic MCP config auto-discovery and auto-wrapping (`mcp-wrap`).
 //!
 //! Finds MCP configurations in JSON, Zed JSONC (`context_servers`), and Codex TOML
-//! (`[mcp_servers.*]`) across the user's home and current project — covering Claude Code,
+//! (`[mcp_servers.*]`) across the user's home and current project: covering Claude Code,
 //! Claude Desktop, Cursor, Windsurf, Cline, Roo Code, Zed, VS Code, Gemini CLI, Codex,
-//! Goose, Continue, and any future MCP client — and wraps stdio servers in place while
+//! Goose, Continue, and any future MCP client: and wraps stdio servers in place while
 //! preserving comments and formatting.
 
 use std::collections::HashSet;

@@ -701,7 +701,7 @@ pub fn run_status(policy_path: &Path) -> Result<()> {
         }
         Err(_) => {
             println!(
-                "policy:       {} (not found — run `agent-gate setup`)",
+                "policy:       {} (not found: run `agent-gate setup`)",
                 resolved.display()
             );
             println!(

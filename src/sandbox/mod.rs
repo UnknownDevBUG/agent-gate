@@ -1,7 +1,7 @@
 //! OS-level Kernel sandbox runner (`agent-gate sandbox -- <agent>`).
 //!
 //! Enforces a real OS boundary even if an agent bypasses hooks or runs `python3 -c` / `/bin/sh`:
-//! - macOS: uses built-in `/usr/bin/sandbox-exec` (Seatbelt) — zero Docker, zero sudo.
+//! - macOS: uses built-in `/usr/bin/sandbox-exec` (Seatbelt) - zero Docker, zero sudo.
 //! - Linux: uses `bwrap` (Bubblewrap) when available.
 
 mod linux;

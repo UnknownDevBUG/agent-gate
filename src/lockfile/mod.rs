@@ -177,7 +177,7 @@ pub fn run_verify(
     let diffs = diff_lockfiles(&pinned, &current);
     if diffs.is_empty() {
         println!(
-            "agent-gate lockfile verify: OK ({} MCP server(s), {} skill/instruction file(s)) — {}",
+            "agent-gate lockfile verify: OK ({} MCP server(s), {} skill/instruction file(s)) - {}",
             pinned.mcp_servers.len(),
             pinned.skills.len(),
             lock_path.display()
@@ -185,7 +185,7 @@ pub fn run_verify(
         return Ok(ExitCode::SUCCESS);
     }
     eprintln!(
-        "agent-gate lockfile verify: DRIFT ({} change(s)) — {}",
+        "agent-gate lockfile verify: DRIFT ({} change(s)) - {}",
         diffs.len(),
         lock_path.display()
     );
@@ -291,7 +291,7 @@ pub fn verify_runtime_tools_list(
     };
     let lock = match load_lockfile(&lock_path) {
         Ok(l) => l,
-        Err(err) => return Err(format!("invalid agent-gate.lock (fail closed): {err}")),
+        Err(err) => return Err(format!("invalid agent-gate.lock (fail closed) - {err}")),
     };
     if lock.mcp_servers.is_empty() {
         return Ok(());

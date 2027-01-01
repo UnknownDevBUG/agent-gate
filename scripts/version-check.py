@@ -264,6 +264,72 @@ def main() -> int:
         if m_vc and "read_to_string" in m_vc.group(1):
             errors.append("src/audit.rs::verify_chain uses fs::read_to_string (must stream via BufReader)")
 
+    # 5. No-AI-Slop public docs guard (STD-DOCS-STYLE): zero banned buzzwords, zero prose em-dashes, no >6 bold-colon bullet walls.
+    banned_slop_re = re.compile(
+        r"\b(delve|foster|leverage|utilize|facilitate|empower|streamline|robust|cutting-edge|"
+        r"paradigm|game[- ]changer|tapestry|realm|beacon|multifaceted|meticulous|intricate|"
+        r"paramount|transformative|elevate|embark|supercharge|harness|ever-evolving|"
+        r"seamless|effortless|world-class|next-generation|revolutionary)\b",
+        re.IGNORECASE,
+    )
+    for pub_doc in ("README.md", "SECURITY.md", "USAGE.md", "CONTRIBUTING.md", "ROADMAP.md"):
+        doc_p = ROOT / pub_doc
+        if not doc_p.exists():
+            continue
+        bold_bullet_run = 0
+        for lineno, line in enumerate(doc_p.read_text(encoding="utf-8").splitlines(), 1):
+            if banned_slop_re.search(line):
+                errors.append(f"{pub_doc}:{lineno} contains banned AI-slop buzzword")
+            # Allow empty-cell placeholder `| — |` inside Markdown tables; forbid prose em-dashes.
+            if "\u2014" in line and not line.lstrip().startswith("|"):
+                errors.append(f"{pub_doc}:{lineno} contains prose em-dash (replace with `:`, `,`, or parentheses)")
+            if re.match(r"^- \*\*[^*]+:\*\*", line):
+                bold_bullet_run += 1
+                if bold_bullet_run > 6:
+                    errors.append(f"{pub_doc}:{lineno} exceeds 6 consecutive bold-colon bullets (use a concise table or prose)")
+            else:
+                bold_bullet_run = 0
+
+    # 6. Zero em-dashes in production Rust source (STD-ARCHITECTURE).
+    # 7. Function-length ceiling (new/refactored fns <= 120 LOC; remaining legacy fns frozen at ceiling).
+    legacy_fn_ceilings = {
+        "ast.rs::unwrap_prefixes": 145,
+        "config.rs::merge_configs": 130,
+        "impact.rs::classify_rule": 135,
+        "main.rs::run": 225,
+        "main.rs::run_hook": 185,
+        "mcp.rs::run": 170,
+        "mcp_http/mod.rs::handle_connection": 135,
+        "sandbox/macos.rs::build_profile": 150,
+        "tui.rs::event_loop": 135,
+        "tui_views.rs::draw_settings_tab": 175,
+    }
+    for src_file in sorted(src_root.rglob("*.rs")):
+        rel = src_file.relative_to(src_root).as_posix()
+        if src_file.name == "tests.rs":
+            continue
+        prod_text = re.split(r"\n#\[cfg\(test\)\]\s*\nmod\s+", src_file.read_text(encoding="utf-8"), maxsplit=1)[0]
+        if "\u2014" in prod_text:
+            errors.append(f"src/{rel} contains em-dash character (use `:`, `-`, or `;`)")
+        prod_lines = prod_text.splitlines()
+        fn_start = fn_name = None
+        depth = 0
+        for idx, line in enumerate(prod_lines, 1):
+            m_fn = re.match(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)", line)
+            if m_fn and depth == 0:
+                fn_start, fn_name = idx, m_fn.group(1)
+            depth += line.count("{") - line.count("}")
+            if fn_start and depth <= 0 and "{" in "".join(prod_lines[fn_start - 1 : idx]):
+                fn_len = idx - fn_start + 1
+                key = f"{rel}::{fn_name}"
+                fn_cap = legacy_fn_ceilings.get(key, 120)
+                if fn_len > fn_cap:
+                    errors.append(
+                        f"src/{rel}:{fn_start} fn {fn_name}() exceeds LOC budget ({fn_len} > {fn_cap}); split into helpers"
+                    )
+                fn_start = None
+                depth = 0
+
     if errors:
         for e in errors:
             print(f"VERSION DRIFT: {e}", file=sys.stderr)

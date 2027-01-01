@@ -396,7 +396,7 @@ impl AppState {
             _ => return,
         }
         self.settings_dirty = true;
-        self.status_msg = Some("Modified — press `s` to save to agent-gate.yaml.".to_string());
+        self.status_msg = Some("Modified: press `s` to save to agent-gate.yaml.".to_string());
     }
 
     fn save_settings(&mut self) {
@@ -865,7 +865,12 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
             Constraint::Percentage(28),
         ])
         .split(area);
+    draw_monitor_panel(frame, cols[0], app);
+    draw_agent_breakdown_panel(frame, cols[1], app);
+    draw_shields_panel(frame, cols[2], app);
+}
 
+fn draw_monitor_panel(frame: &mut Frame, area: Rect, app: &AppState) {
     let total = app.entries.len();
     let blocks = app.entries.iter().filter(|e| e.action == "block").count();
     let asks = app
@@ -875,7 +880,6 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
         .count();
     let allows = app.entries.iter().filter(|e| e.action == "allow").count();
     let pct = |n: usize| (n * 100).checked_div(total).unwrap_or(0);
-
     let rss_str = app
         .meta
         .rss_kb
@@ -886,27 +890,27 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
     } else {
         Color::Yellow
     };
-    let live_span = if app.paused {
-        Span::styled(
-            " PAUSED ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        )
+    let (live_lbl, live_bg) = if app.paused {
+        (" PAUSED ", Color::Yellow)
     } else {
-        Span::styled(
-            " LIVE ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        )
+        (" LIVE ", Color::Green)
     };
-
+    let meter_row = |lbl: &'static str, cnt: usize, color: Color| {
+        Line::from(vec![
+            Span::styled(lbl, Style::default().fg(color).add_modifier(Modifier::BOLD)),
+            Span::styled(ascii_meter(cnt, total, 10), Style::default().fg(color)),
+            Span::raw(format!(" {:>3}% ({cnt})", pct(cnt))),
+        ])
+    };
     let meters = vec![
         Line::from(vec![
-            live_span,
+            Span::styled(
+                live_lbl,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(live_bg)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" mode:"),
             Span::styled(
                 app.meta.mode.to_uppercase(),
@@ -918,43 +922,9 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
                 if app.meta.self_protect { "on" } else { "off" }
             )),
         ]),
-        Line::from(vec![
-            Span::styled(
-                "BLK ",
-                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                ascii_meter(blocks, total, 10),
-                Style::default().fg(Color::Red),
-            ),
-            Span::raw(format!(" {:>3}% ({blocks})", pct(blocks))),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                "ASK ",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                ascii_meter(asks, total, 10),
-                Style::default().fg(Color::Yellow),
-            ),
-            Span::raw(format!(" {:>3}% ({asks})", pct(asks))),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                "ALW ",
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                ascii_meter(allows, total, 10),
-                Style::default().fg(Color::Green),
-            ),
-            Span::raw(format!(" {:>3}% ({allows})", pct(allows))),
-        ]),
+        meter_row("BLK ", blocks, Color::Red),
+        meter_row("ASK ", asks, Color::Yellow),
+        meter_row("ALW ", allows, Color::Green),
         Line::from(Span::styled(
             format!("RSS:{rss_str} | Idle:0 MB | Rules:{}", app.meta.rules_count),
             Style::default().fg(Color::Gray),
@@ -966,9 +936,12 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
                 .borders(Borders::ALL)
                 .title(" agent-gate monitor "),
         ),
-        cols[0],
+        area,
     );
+}
 
+fn draw_agent_breakdown_panel(frame: &mut Frame, area: Rect, app: &AppState) {
+    let total = app.entries.len();
     let mut by_agent: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for e in &app.entries {
         let stat = by_agent.entry(e.agent.as_str()).or_insert((0, 0));
@@ -1007,9 +980,11 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
                 .borders(Borders::ALL)
                 .title(" by agent / model "),
         ),
-        cols[1],
+        area,
     );
+}
 
+fn draw_shields_panel(frame: &mut Frame, area: Rect, app: &AppState) {
     let mut sorted_conns: Vec<&(String, bool, bool)> =
         app.meta.connectors.connectors.iter().collect();
     sorted_conns.sort_by_key(|(_, detected, hooked)| (!*hooked, !*detected));
@@ -1033,47 +1008,32 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
             ])
         })
         .collect();
-    let shield_col = if app.meta.connectors.shield_shims > 0 {
-        Color::Green
+    let shims = app.meta.connectors.shield_shims;
+    let (shield_dot, shield_col, shield_lbl) = if shims > 0 {
+        ("● ", Color::Green, format!("active ({shims} shims)"))
     } else {
-        Color::DarkGray
-    };
-    let shield_lbl = if app.meta.connectors.shield_shims > 0 {
-        format!("active ({} shims)", app.meta.connectors.shield_shims)
-    } else {
-        "off (shield enable)".to_string()
+        ("○ ", Color::DarkGray, "off (shield enable)".to_string())
     };
     conn_lines.push(Line::from(vec![
-        Span::styled(
-            if app.meta.connectors.shield_shims > 0 {
-                "● "
-            } else {
-                "○ "
-            },
-            Style::default().fg(shield_col),
-        ),
+        Span::styled(shield_dot, Style::default().fg(shield_col)),
         Span::raw("Univ Shield "),
         Span::styled(shield_lbl, Style::default().fg(shield_col)),
     ]));
-    let mcp_col = if app.meta.connectors.mcp_total > 0
-        && app.meta.connectors.mcp_wrapped == app.meta.connectors.mcp_total
-    {
+    let (mw, mt) = (
+        app.meta.connectors.mcp_wrapped,
+        app.meta.connectors.mcp_total,
+    );
+    let mcp_col = if mt > 0 && mw == mt {
         Color::Green
-    } else if app.meta.connectors.mcp_total > 0 {
+    } else if mt > 0 {
         Color::Yellow
     } else {
         Color::DarkGray
     };
     let mcp_label = if detected_total > 3 {
-        format!(
-            "{}/{} ({hooked_total}/{detected_total} hooks)",
-            app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
-        )
+        format!("{mw}/{mt} ({hooked_total}/{detected_total} hooks)")
     } else {
-        format!(
-            "{}/{}",
-            app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
-        )
+        format!("{mw}/{mt}")
     };
     conn_lines.push(Line::from(vec![
         Span::styled("● ", Style::default().fg(mcp_col)),
@@ -1082,7 +1042,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
     ]));
     frame.render_widget(
         Paragraph::new(conn_lines).block(Block::default().borders(Borders::ALL).title(" shields ")),
-        cols[2],
+        area,
     );
 }
 
@@ -1152,7 +1112,7 @@ fn draw_table(frame: &mut Frame, area: Rect, app: &AppState) {
     .header(header)
     .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
     .block(Block::default().borders(Borders::ALL).title(format!(
-        " live events — {}/{} [act:{act_lbl} | agent:{agt_lbl}{search_lbl}] ",
+        " live events: {}/{} [act:{act_lbl} | agent:{agt_lbl}{search_lbl}] ",
         visible.len(),
         app.entries.len()
     )));

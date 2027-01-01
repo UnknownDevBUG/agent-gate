@@ -239,143 +239,150 @@ pub fn run_shell(policy_path: &Path, args: &[String]) -> Result<ExitCode> {
         }
     };
 
-    let mut piped_stdin_bytes: Option<Vec<u8>> = None;
-    let evaluated_command: Option<(String, String)> = if let Some(command) =
-        shell_command_from_args(args)
-    {
-        Some((command.clone(), command))
-    } else if let Some(script_path) = shell_script_path_from_args(args) {
-        let meta = match std::fs::metadata(&script_path) {
-            Ok(m) => m,
-            Err(err) => {
-                eprintln!(
-                    "agent-gate: shell blocked (fail closed): cannot inspect script {}: {err}",
-                    script_path.display()
-                );
-                return Ok(ExitCode::from(2));
-            }
-        };
+    let (evaluated_command, piped_stdin_bytes) = match extract_shell_input(args) {
+        Ok(pair) => pair,
+        Err(code) => return Ok(code),
+    };
+
+    if let Some((display_cmd, script_body)) = evaluated_command {
+        if let Some(blocked_code) =
+            evaluate_shell_input(&config, &compiled, policy_path, &display_cmd, &script_body)
+        {
+            return Ok(blocked_code);
+        }
+    }
+
+    exec_real_shell(args, piped_stdin_bytes)
+}
+
+#[allow(clippy::type_complexity)]
+fn extract_shell_input(
+    args: &[String],
+) -> std::result::Result<(Option<(String, String)>, Option<Vec<u8>>), ExitCode> {
+    if let Some(command) = shell_command_from_args(args) {
+        return Ok((Some((command.clone(), command)), None));
+    }
+    if let Some(script_path) = shell_script_path_from_args(args) {
+        let meta = std::fs::metadata(&script_path).map_err(|err| {
+            eprintln!(
+                "agent-gate: shell blocked (fail closed): cannot inspect script {}: {err}",
+                script_path.display()
+            );
+            ExitCode::from(2)
+        })?;
         if !meta.is_file() {
             eprintln!(
                 "agent-gate: shell blocked (fail closed): {} is not a regular file",
                 script_path.display()
             );
-            return Ok(ExitCode::from(2));
+            return Err(ExitCode::from(2));
         }
         if meta.len() > MAX_SHELL_INPUT_BYTES as u64 {
             eprintln!(
                 "agent-gate: shell blocked (fail closed): script {} exceeds {MAX_SHELL_INPUT_BYTES} byte limit",
                 script_path.display()
             );
-            return Ok(ExitCode::from(2));
+            return Err(ExitCode::from(2));
         }
-        let script_text = match std::fs::read_to_string(&script_path) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!(
-                    "agent-gate: shell blocked (fail closed): cannot read script {}: {err}",
-                    script_path.display()
-                );
-                return Ok(ExitCode::from(2));
-            }
-        };
-        Some((format!("script:{}", script_path.display()), script_text))
-    } else if has_stdin_flag(args) || !std::io::stdin().is_terminal() {
+        let script_text = std::fs::read_to_string(&script_path).map_err(|err| {
+            eprintln!(
+                "agent-gate: shell blocked (fail closed): cannot read script {}: {err}",
+                script_path.display()
+            );
+            ExitCode::from(2)
+        })?;
+        return Ok((
+            Some((format!("script:{}", script_path.display()), script_text)),
+            None,
+        ));
+    }
+    if has_stdin_flag(args) || !std::io::stdin().is_terminal() {
         let mut buf = Vec::new();
-        let read_res = std::io::stdin()
+        std::io::stdin()
             .take((MAX_SHELL_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut buf);
-        if let Err(err) = read_res {
-            eprintln!("agent-gate: shell blocked (fail closed): cannot read stdin: {err}");
-            return Ok(ExitCode::from(2));
-        }
+            .read_to_end(&mut buf)
+            .map_err(|err| {
+                eprintln!("agent-gate: shell blocked (fail closed): cannot read stdin: {err}");
+                ExitCode::from(2)
+            })?;
         if buf.len() > MAX_SHELL_INPUT_BYTES {
             eprintln!(
                 "agent-gate: shell blocked (fail closed): piped stdin exceeds {MAX_SHELL_INPUT_BYTES} byte limit"
             );
-            return Ok(ExitCode::from(2));
+            return Err(ExitCode::from(2));
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
-        piped_stdin_bytes = Some(buf);
-        if text.trim().is_empty() {
-            None
-        } else {
-            Some(("shell:stdin".to_string(), text))
-        }
-    } else {
-        None
-    };
+        let evaluated = (!text.trim().is_empty()).then(|| ("shell:stdin".to_string(), text));
+        return Ok((evaluated, Some(buf)));
+    }
+    Ok((None, None))
+}
 
-    if let Some((display_cmd, script_body)) = evaluated_command {
-        let started = std::time::Instant::now();
-        let agent_name = std::env::var("AGENT_GATE_AGENT")
-            .ok()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "shell-wrap".to_string());
-        let mut req = security::SecurityRequest::new("shell", agent_name);
-        req.tool = Some("shell".to_string());
-        req.command = Some(display_cmd.clone());
-        req.targets = vec![script_body.clone()];
-        // Also evaluate individual non-comment lines of multi-line scripts so line-anchored rules match.
-        if script_body.contains('\n') {
-            for line in script_body.lines() {
-                let t = line.trim();
-                if !t.is_empty() && !t.starts_with('#') {
-                    req.targets.push(t.to_string());
-                }
-            }
-        }
-        let mut evaluation = security::evaluate(&config, &compiled, policy_path, &req);
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        let record = req.to_audit_record(&config, &evaluation, elapsed_ms);
-        if let Err(err) = audit::append(&config.audit, &record) {
-            eprintln!("agent-gate: warning: failed to write audit log: {err:#}");
-            if config.audit.fail_closed && evaluation.action != Action::Block {
-                evaluation = crate::policy::Evaluation {
-                    action: Action::Block,
-                    rule: Some("audit-fail-closed".to_string()),
-                    reason: Some(format!("audit log unavailable (fail closed): {err}")),
-                };
-            }
-        }
-        alerts::notify(
-            config.alerts.as_ref().and_then(|a| a.webhook.as_ref()),
-            "shell",
-            config.mode,
-            Some(&display_cmd),
-            &evaluation,
-        );
-        if config.mode == Mode::Enforce {
-            match evaluation.action {
-                Action::Allow => {}
-                Action::Ask | Action::Block => {
-                    let approved = evaluation.action == Action::Ask
-                        && crate::approve(
-                            &config,
-                            &display_cmd,
-                            &evaluation,
-                            Some(&req.request_id),
-                        );
-                    if !approved {
-                        eprintln!(
-                            "agent-gate: shell blocked ({}) — {}",
-                            evaluation.action.as_str(),
-                            crate::plain_reason(&evaluation)
-                        );
-                        return Ok(ExitCode::from(2));
-                    }
-                }
+fn evaluate_shell_input(
+    config: &crate::config::Config,
+    compiled: &CompiledPolicy,
+    policy_path: &Path,
+    display_cmd: &str,
+    script_body: &str,
+) -> Option<ExitCode> {
+    let started = std::time::Instant::now();
+    let agent_name = std::env::var("AGENT_GATE_AGENT")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "shell-wrap".to_string());
+    let mut req = security::SecurityRequest::new("shell", agent_name);
+    req.tool = Some("shell".to_string());
+    req.command = Some(display_cmd.to_string());
+    req.targets = vec![script_body.to_string()];
+    if script_body.contains('\n') {
+        for line in script_body.lines() {
+            let t = line.trim();
+            if !t.is_empty() && !t.starts_with('#') {
+                req.targets.push(t.to_string());
             }
         }
     }
+    let mut evaluation = security::evaluate(config, compiled, policy_path, &req);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let record = req.to_audit_record(config, &evaluation, elapsed_ms);
+    if let Err(err) = audit::append(&config.audit, &record) {
+        eprintln!("agent-gate: warning: failed to write audit log: {err:#}");
+        if config.audit.fail_closed && evaluation.action != Action::Block {
+            evaluation = crate::policy::Evaluation {
+                action: Action::Block,
+                rule: Some("audit-fail-closed".to_string()),
+                reason: Some(format!("audit log unavailable (fail closed): {err}")),
+            };
+        }
+    }
+    alerts::notify(
+        config.alerts.as_ref().and_then(|a| a.webhook.as_ref()),
+        "shell",
+        config.mode,
+        Some(display_cmd),
+        &evaluation,
+    );
+    if config.mode == Mode::Enforce && matches!(evaluation.action, Action::Ask | Action::Block) {
+        let approved = evaluation.action == Action::Ask
+            && crate::approve(config, display_cmd, &evaluation, Some(&req.request_id));
+        if !approved {
+            eprintln!(
+                "agent-gate: shell blocked ({}): {}",
+                evaluation.action.as_str(),
+                crate::plain_reason(&evaluation)
+            );
+            return Some(ExitCode::from(2));
+        }
+    }
+    None
+}
 
+fn exec_real_shell(args: &[String], piped_stdin_bytes: Option<Vec<u8>>) -> Result<ExitCode> {
     let real_shell =
         std::env::var("AGENT_GATE_REAL_SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     let mut cmd = ProcessCommand::new(&real_shell);
     cmd.args(args);
-    // Strip shell startup-injection variables so `BASH_ENV=/tmp/evil.sh $SHELL -c ...` cannot
-    // execute uninspected code before the gated command runs.
     for var in ["BASH_ENV", "ENV", "ZDOTDIR", "CDPATH"] {
         cmd.env_remove(var);
     }

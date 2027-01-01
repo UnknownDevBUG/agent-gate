@@ -1,4 +1,4 @@
-# Changelog — agent-gate
+# Changelog: agent-gate
 
 All notable changes to this project are documented in this file.
 
@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Replaced the hand-rolled SHA-256 implementation with `sha2` and unified HTTP/1.1 framing across `proxy` and `mcp-http-proxy` onto a single `httparse`-backed reader (`src/http_wire.rs`).
   - Consolidated shared constants (`SKIP_DIRS`, `DEFAULT_SHIMS`, instruction files, AI process/env patterns, default broker bindings) into `src/catalog.rs`.
   - Replaced `Command::new("ps")` in `src/tui.rs` with native `proctree::current_rss_kb()`, switched `tui::load`, `audit::verify_chain`, and `traffic::load_jsonl` to streaming `BufReader`, and switched `scan::find_secret_rules` / `scan_str_into` to single-pass `RegexSet`.
-  - Added mechanical recurrence guards in `scripts/version-check.py` and expanded `docs/standards/docs-impact-matrix.md` to cover all new source modules.
+  - Added mechanical recurrence guards in `scripts/version-check.py` (no `ps`, single HTTP wire parser, single `SKIP_DIRS`, streaming `BufReader`, no-AI-slop public docs, zero em-dashes in `src/`, and `<= 120` LOC function ceilings) and expanded `docs/standards/docs-impact-matrix.md` to cover all new source modules.
+  - Split oversized functions (`doctor::diagnose`, `tui::draw_header`, `shell::run_shell`, `report_html::render_html`), consolidated directory walking into `for_each_entry` + `RepoConfigInspector` in `src/scan/discover.rs`, replaced the dense bullet/badge walls in `README.md`, and removed prose em-dashes across `src/` and public docs.
 
 ## [2.0.0] - 2027-01-01
 

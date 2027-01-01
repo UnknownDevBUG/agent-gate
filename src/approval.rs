@@ -26,7 +26,7 @@ const HTTP_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
 pub enum Decision {
     Approved,
     Denied,
-    /// No channel, error or timeout — callers must block.
+    /// No channel, error or timeout: callers must block.
     Unavailable,
 }
 
@@ -39,7 +39,7 @@ pub fn request(config: &ApprovalConfig, command: &str, rule: &str, reason: &str)
         Ok(decision) => decision,
         Err(err) => {
             let message = scrub(&format!("{err:#}"), &token_or_empty(telegram));
-            eprintln!("agent-gate: approval unavailable (fail closed): {message}");
+            eprintln!("agent-gate: approval unavailable (fail closed) - {message}");
             Decision::Unavailable
         }
     }

@@ -98,7 +98,7 @@ pub fn prepend_allow_rule(policy_path: &Path, spec: &AllowRuleSpec) -> Result<St
     }
     if crate::lock::is_locked(&resolved) {
         bail!(
-            "policy file {} is OS-locked — run `agent-gate unlock` before adding allow rules",
+            "policy file {} is OS-locked: run `agent-gate unlock` before adding allow rules",
             resolved.display()
         );
     }

@@ -150,7 +150,7 @@ pub fn run(policy_path: &Path, command: &[String]) -> Result<ExitCode> {
                     "block",
                     Action::Block,
                     "mcp-invalid-json",
-                    &format!("malformed JSON-RPC message rejected (fail closed): {err}"),
+                    &format!("malformed JSON-RPC message rejected (fail closed) - {err}"),
                     "mcp:stdin",
                 );
                 write_stdout_line(&mcp_error_response(
@@ -320,7 +320,7 @@ fn handle_tool_call(
             evaluation = crate::policy::Evaluation {
                 action: Action::Block,
                 rule: Some("audit-fail-closed".to_string()),
-                reason: Some(format!("audit log unavailable (fail closed): {err}")),
+                reason: Some(format!("audit log unavailable (fail closed) - {err}")),
             };
         }
     }
@@ -344,7 +344,7 @@ fn handle_tool_call(
             } else {
                 let id = payload.get("id").cloned().unwrap_or(Value::Null);
                 let message = format!(
-                    "agent-gate: approval not granted (fail closed) — {}",
+                    "agent-gate: approval not granted (fail closed) - {}",
                     crate::plain_reason(&evaluation)
                 );
                 write_stdout_line(&mcp_block_response(&id, &message));
@@ -526,7 +526,7 @@ fn inspect_tools_list(
             });
             let should_block = config.mode == Mode::Enforce && is_high_injection;
             let reason = format!(
-                "MCP tool '{name}' description flagged ({}): {}",
+                "MCP tool '{name}' description flagged ({}) - {}",
                 first.rule, first.message
             );
             record_mcp_event(
@@ -550,7 +550,7 @@ fn inspect_tools_list(
         let id = payload.get("id").cloned().unwrap_or(Value::Null);
         return Some(mcp_block_response(
             &id,
-            &format!("agent-gate: blocked poisoned tools/list response — {reason}"),
+            &format!("agent-gate: blocked poisoned tools/list response: {reason}"),
         ));
     }
     None
@@ -570,7 +570,7 @@ fn inspect_tool_output(payload: &Value, tool_name: &str, config: &Config) -> Opt
             .find(|f| f.rule == "prompt-injection" || f.rule == "unicode-smuggling");
         if let Some(finding) = injection {
             let reason = format!(
-                "MCP tool '{tool_name}' output flagged ({}): {}",
+                "MCP tool '{tool_name}' output flagged ({}) - {}",
                 finding.rule, finding.message
             );
             let should_block = config.mode == Mode::Enforce && finding.severity == Severity::High;

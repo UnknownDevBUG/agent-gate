@@ -695,7 +695,7 @@ pub fn lint_schema(path: &Path) -> Result<Vec<String>> {
     };
     if !map.contains_key(serde_yaml_ng::Value::String("version".to_string())) {
         warnings.push(
-            "policy omits `version: 1` (v0.x compatibility mode — add `version: 1` to lock schema v1)"
+            "policy omits `version: 1` (v0.x compatibility mode: add `version: 1` to lock schema v1)"
                 .to_string(),
         );
     }

@@ -17,7 +17,7 @@ fn print_findings(findings: &[scan::Finding], label: &str, json: bool) -> Result
     } else {
         for finding in findings {
             println!(
-                "{}:{}: [{}] {} — {}",
+                "{}:{}: [{}] {}: {}",
                 finding.file.display(),
                 finding.line,
                 finding.severity,
@@ -157,7 +157,7 @@ pub(crate) fn run_audit_verify(
     let report = audit::verify_chain(&path)?;
     if report.is_ok() {
         println!(
-            "agent-gate audit-verify: OK ({} verified, {} legacy, {} total) — {}",
+            "agent-gate audit-verify: OK ({} verified, {} legacy, {} total) - {}",
             report.verified_lines,
             report.legacy_lines,
             report.total_lines,
@@ -166,7 +166,7 @@ pub(crate) fn run_audit_verify(
         Ok(ExitCode::SUCCESS)
     } else {
         eprintln!(
-            "agent-gate audit-verify: FAILED ({} error(s)) — {}",
+            "agent-gate audit-verify: FAILED ({} error(s)) - {}",
             report.errors.len(),
             path.display()
         );

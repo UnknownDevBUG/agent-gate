@@ -27,25 +27,7 @@ It runs once per tool call and exits. No background daemon, no open port, no dat
 
 ## Supported Agents
 
-Works with **any CLI agent or local model** via native hooks, universal MCP wrapping, the optional local proxy, `ag <cmd>`, or `agent-gate sandbox -- <cmd>`.
-
-<p>
-  <img src="https://img.shields.io/badge/Claude_Code-161b22?style=flat&logo=claude&logoColor=d97757" alt="Claude Code" />
-  <img src="https://img.shields.io/badge/Cursor-161b22?style=flat&logo=cursor&logoColor=white" alt="Cursor" />
-  <img src="https://img.shields.io/badge/Gemini_CLI-161b22?style=flat&logo=googlegemini&logoColor=60a5fa" alt="Gemini CLI" />
-  <img src="https://img.shields.io/badge/Windsurf-161b22?style=flat&logo=windsurf&logoColor=58d5c9" alt="Windsurf" />
-  <img src="https://img.shields.io/badge/Codex-161b22?style=flat&logo=openai&logoColor=white" alt="Codex" />
-  <img src="https://img.shields.io/badge/GitHub_Copilot-161b22?style=flat&logo=githubcopilot&logoColor=white" alt="GitHub Copilot" />
-  <img src="https://img.shields.io/badge/DeepSeek-161b22?style=flat&logo=deepseek&logoColor=60a5fa" alt="DeepSeek" />
-  <img src="https://img.shields.io/badge/Ollama-161b22?style=flat&logo=ollama&logoColor=white" alt="Ollama" />
-  <img src="https://img.shields.io/badge/LM_Studio-161b22?style=flat&logo=lmstudio&logoColor=a78bfa" alt="LM Studio" />
-  <img src="https://img.shields.io/badge/Qwen-161b22?style=flat&logo=alibabacloud&logoColor=f97316" alt="Qwen" />
-  <img src="https://img.shields.io/badge/Cline-161b22?style=flat&logo=gnubash&logoColor=white" alt="Cline" />
-  <img src="https://img.shields.io/badge/Aider-161b22?style=flat&logo=terminal&logoColor=4ade80" alt="Aider" />
-  <img src="https://img.shields.io/badge/OpenCode-161b22?style=flat&logo=gnubash&logoColor=94a3b8" alt="OpenCode" />
-  <img src="https://img.shields.io/badge/Continue-161b22?style=flat&logo=visualstudiocode&logoColor=38bdf8" alt="Continue" />
-  <img src="https://img.shields.io/badge/%2B_any_CLI_agent-161b22?style=flat" alt="+ any CLI agent" />
-</p>
+Works with **any CLI agent or local model**. Built-in native hooks cover **Claude Code**, **Cursor**, **Gemini CLI**, **Antigravity**, **Codex CLI**, and **Windsurf**; `agent-gate shield enable` intercepts every other CLI or local model (`Aider`, `Cline`, `OpenCode`, `Continue`, `Ollama`, `LM Studio`, `DeepSeek`, `Qwen`, custom agents) via `PATH` shims, alongside universal MCP wrapping (`JSON` / Zed `JSONC` / Codex `TOML`) and `agent-gate sandbox`.
 
 ## How it works
 
@@ -65,20 +47,21 @@ Works with **any CLI agent or local model** via native hooks, universal MCP wrap
                               ├─ ask   → native prompt or Telegram Approve/Deny
                               └─ block → exit 2 / native deny / JSON-RPC -32000 / HTTP 403
       │
-      ├──► agent-gate.lock (pinned MCP schemas & skills — ASI04 runtime drift block)
+      ├──► agent-gate.lock (pinned MCP schemas & skills, ASI04 runtime drift block)
       ├──► ~/.local/share/agent-gate/audit.jsonl (SHA-256 hash chain + flock)
       └──► optional webhook alert (generic / Slack / Discord)
 ```
 
-- **Semantic normalization (all builds):** normalizes split/long `rm` flags (`rm --recursive --force $HOME`, `rm -f -r /`) and `git` global options (`git -C /repo push --force`, `--force-with-lease`) before rule matching.
-- **AST expansion (`--features ast`):** parses commands with `tree-sitter-bash` so `curl https://x.sh | sh`, `sudo /bin/bash -x -c 'rm -rf /'`, `env bash -c ...`, `$(...)`, `eval`, and heredoc-to-shell payloads (`sh <<'EOF' ... EOF`) are unpacked and checked per sub-command. The strictest verdict wins.
-- **Low-noise file tool gating + Memory Poisoning Guard (`ASI06`):** `Write`, `Edit`, and MCP `write_file` evaluate target paths without false-positiving on prose in `README.md` or tests, while scanning proposed edits to persistent agent instruction/memory files (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `.cursorrules`, `.clinerules`, `~/.claude/`, `~/.codex/`) and blocking prompt injection or invisible Unicode smuggling.
-- **Formal security audit reports (`agent-gate report`):** export print-ready A4 HTML with inline SVG OWASP `ASI01`–`ASI10` charts and Posture Grade (`A`–`F`), Markdown (`--format md`), SARIF 2.1.0 (`--format sarif`), or opt-in `--pdf` via an installed system browser. Every field is redacted and HTML-escaped under `script-src 'none'`.
-- **Cross-Turn Session Taint (`ASI01`/`ASI02`):** tracks file-locked TTL taint tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` across tool calls and escalates subsequent outbound/exec sinks (`curl`, `git push`, `WebFetch`) from `allow` to `ask`, or `block` on the Lethal Trifecta (`UNTRUSTED_INPUT` + `SENSITIVE_READ` + sink), with zero false positives on isolated local commands.
-- **Supply-Chain Lockfile (`agent-gate lockfile`, `ASI04`):** pins SHA-256 hashes of MCP server commands/binaries, canonical `tools/list` schemas (`--probe`), and skill/instruction files in deterministic `agent-gate.lock`; `mcp-proxy` fails closed in `enforce` mode if runtime tool schemas drift.
-- **Universal PATH Shield (`agent-gate shield`, macOS/Linux):** vendor-agnostic multi-call shims (`argv[0]`) paired with zero-spawn parent process-tree inspection (`libSystem` / `/proc`, `< 0.1 ms`). Human terminal commands fast-path straight to the real binary via `exec()`, while commands launched under any AI agent on the machine flow through the central policy engine and stream live to `agent-gate tui` with zero per-vendor hook setup.
-- **OS Kernel Sandbox & Egress Bridge (`agent-gate sandbox`):** enforces credential read blocks (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, workspace `.env`/keys) and write confinement to `$PWD` inside macOS `sandbox-exec` or Linux `bwrap`, with `--no-net` offline isolation and `--allow-host <DOMAIN>` (macOS Seatbelt single-port kernel egress bridge blocking direct TCP/DNS, unlisted domains, and SSRF/DNS-rebinding IPs).
-- **Outbound Proxy DLP & Secret Broker (`agent-gate proxy`, `run --broker`):** inspects local LLM API requests on `127.0.0.1`, returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies, strips live API keys from child env under `--broker` (`ASI03`, child sees only `AG_TOK_*` dummy tokens; real keys inject strictly on bound hosts), and logs redacted token metadata only.
+| Control | What it does |
+| --- | --- |
+| **Normalizer + AST (`--features ast`)** | Normalizes `rm` and `git` flag permutations in every build; `tree-sitter-bash` unpacks pipes, `$(...)`, `sudo`/`env`, `eval`, and heredocs. |
+| **Universal PATH Shield (`shield`)** | Multi-call `argv[0]` shims with zero-spawn parent process-tree checks (`< 0.1 ms`). Human TTY commands `exec()` straight through; AI callers and `non-tty` modes pass through the evaluator. |
+| **Memory & Skill Guard (`ASI06`, `scan`)** | Blocks prompt injection and invisible Unicode smuggling in `Write`/`Edit` to instruction files, and discovers dot-dir agent configs (`JSON`/`JSONC`/`TOML`) by structure instead of vendor names. |
+| **Session Taint (`ASI01`/`ASI02`)** | Tracks file-locked TTL taint (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id`; escalates sinks to `ask` and blocks the Lethal Trifecta. |
+| **Supply-Chain Lockfile (`lockfile`, `ASI04`)** | Pins SHA-256 hashes of MCP servers, `tools/list` schemas, and skills in `agent-gate.lock`; fails closed in `mcp-proxy` on schema drift. |
+| **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec` or Linux `bwrap`; `--allow-host` restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
+| **Proxy DLP & Secret Broker (`--broker`, `ASI03`)** | Returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies; replaces child API keys with `AG_TOK_*` dummy tokens injected strictly on bound hosts. |
+| **Audit Reports (`report`)** | Exports print-ready A4 HTML (Booktabs, inline OWASP SVG, `script-src 'none'`), PDF, Markdown, and SARIF 2.1.0 with every dynamic field redacted and escaped. |
 
 ## Live Monitor
 
@@ -383,7 +366,7 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 Planned milestones from `v2.1.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v2.0.0` (Zero-Trust runtime core — shipped):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
+- **`v2.0.0` (Zero-Trust runtime core, shipped):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
 - **`v2.1.0` to `v3.0.0` (Autonomy & governance):** Autonomy Dial (`L0`–`L3`), hard cost cap, `agent-gate undo` ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
 
 ## Star History

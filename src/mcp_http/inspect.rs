@@ -234,7 +234,7 @@ fn inspect_http_tools_list(state: &SharedState, payload: &Value) -> Option<Strin
             });
             let should_block = state.config.mode == Mode::Enforce && is_high;
             let reason = format!(
-                "remote MCP tool '{name}' description flagged ({}): {}",
+                "remote MCP tool '{name}' description flagged ({}) - {}",
                 first.rule, first.message
             );
             record_http_mcp_event(
@@ -258,7 +258,7 @@ fn inspect_http_tools_list(state: &SharedState, payload: &Value) -> Option<Strin
         let id = payload.get("id").cloned().unwrap_or(Value::Null);
         mcp_block_response(
             &id,
-            &format!("agent-gate: blocked poisoned remote tools/list — {reason}"),
+            &format!("agent-gate: blocked poisoned remote tools/list: {reason}"),
         )
     })
 }
@@ -280,7 +280,7 @@ fn inspect_http_tool_output(
         {
             let should_block = state.config.mode == Mode::Enforce && f.severity == Severity::High;
             let reason = format!(
-                "remote MCP tool '{tool_name}' output flagged ({}): {}",
+                "remote MCP tool '{tool_name}' output flagged ({}) - {}",
                 f.rule, f.message
             );
             record_http_mcp_event(
@@ -299,7 +299,7 @@ fn inspect_http_tool_output(
                 let id = payload.get("id").cloned().unwrap_or(Value::Null);
                 return Some(mcp_block_response(
                     &id,
-                    &format!("agent-gate: blocked indirect prompt injection — {reason}"),
+                    &format!("agent-gate: blocked indirect prompt injection: {reason}"),
                 ));
             }
             break;

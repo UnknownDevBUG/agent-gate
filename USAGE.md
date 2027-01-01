@@ -1,4 +1,4 @@
-# Usage Guide — agent-gate
+# Usage Guide: agent-gate
 
 `agent-gate` sits between an AI coding agent and your machine. It inspects tool calls, shell commands, MCP requests, and outbound API traffic against a local YAML policy, writes a redacted SHA-256 audit log, and exits.
 

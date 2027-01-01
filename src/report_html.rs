@@ -34,19 +34,69 @@ fn safe(input: &str) -> String {
     html_escape(&audit::redact(input))
 }
 
+const REPORT_CSS: &str = r#"  @page { size: A4; margin: 15mm 16mm; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: #ffffff; color: #111827;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 12.5px; line-height: 1.5;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 34px 36px 40px; }
+  @media print {
+    html, body { font-size: 10.5px; }
+    main { max-width: none; padding: 0; }
+    section, tr { break-inside: avoid; }
+  }
+  header.doc-head {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap;
+    border-bottom: 2px solid #111827; padding-bottom: 14px; margin-bottom: 22px;
+  }
+  h1 {
+    font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    font-size: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 3px; color: #111827;
+  }
+  .subtitle { margin: 0; font-size: 12px; color: #4b5563; }
+  dl.meta { display: grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 0; font-size: 11px; color: #4b5563; }
+  dl.meta dt { text-align: right; }
+  dl.meta dd { margin: 0; color: #111827; font-weight: 600; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  h2 {
+    font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    font-size: 15px; font-weight: 700; color: #111827;
+    margin: 26px 0 10px; padding-bottom: 4px; border-bottom: 1px solid #d1d5db;
+  }
+  table.ledger { width: 100%; border-collapse: collapse; margin: 8px 0 12px; border-top: 1.5px solid #111827; border-bottom: 1px solid #d1d5db; }
+  table.ledger td { padding: 9px 10px 9px 0; border: 0; vertical-align: baseline; }
+  .metric-k { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7280; }
+  .metric-v { display: block; font-size: 18px; font-weight: 700; color: #111827; font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .prose { margin: 0 0 10px; color: #374151; max-width: 74ch; }
+  .sev-line { margin: 0 0 12px; font-size: 11.5px; color: #374151; font-variant-numeric: tabular-nums; }
+  .st-crit { color: #991b1b; font-weight: 700; }
+  .st-high { color: #9a3412; font-weight: 700; }
+  .st-med { color: #1f2937; font-weight: 600; }
+  .st-low { color: #6b7280; font-weight: 600; }
+  .st-pass { color: #166534; font-weight: 700; }
+  table.data { width: 100%; border-collapse: collapse; margin: 8px 0 6px; font-size: 11.5px; border-top: 1.5px solid #111827; border-bottom: 1.5px solid #111827; }
+  table.data th { text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #374151; padding: 7px 8px 7px 0; border-bottom: 1px solid #111827; background: transparent; }
+  table.data td { padding: 7px 8px 7px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  table.data tbody tr:last-child td { border-bottom: 0; }
+  table.data th.num, table.data td.num { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; }
+  .sub { display: block; font-size: 10.5px; color: #6b7280; margin-top: 2px; overflow-wrap: break-word; }
+  .sub.mono { word-break: break-all; }
+  .svg-block { margin: 4px 0 14px; }
+  ol.remediation { margin: 6px 0; padding-left: 18px; color: #1f2937; }
+  ol.remediation li { margin-bottom: 5px; }
+  footer.attest { margin-top: 28px; padding-top: 10px; border-top: 1.5px solid #111827; font-size: 10.5px; color: #4b5563; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }"#;
+
 /// Render a standalone, print-ready A4 HTML audit report with frameless inline SVG bars.
 pub fn render_html(r: &ExportReport) -> String {
     let mut html = String::with_capacity(14_336);
     let version = env!("CARGO_PKG_VERSION");
-    let chain_status = if r.audit_chain.verified {
-        "VERIFIED"
+    let (chain_status, chain_cls) = if r.audit_chain.verified {
+        ("VERIFIED", "st-pass")
     } else {
-        "FAILED"
-    };
-    let chain_cls = if r.audit_chain.verified {
-        "st-pass"
-    } else {
-        "st-crit"
+        ("FAILED", "st-crit")
     };
     let grade_cls = match r.posture.grade {
         "A" | "B" => "st-pass",
@@ -56,134 +106,8 @@ pub fn render_html(r: &ExportReport) -> String {
 
     let _ = write!(
         html,
-        r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; base-uri 'none'; form-action 'none';">
-<title>agent-gate Security Audit Report ({window})</title>
-<style>
-  @page {{ size: A4; margin: 15mm 16mm; }}
-  * {{ box-sizing: border-box; }}
-  html, body {{
-    margin: 0; padding: 0; background: #ffffff; color: #111827;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    font-size: 12.5px; line-height: 1.5;
-    -webkit-print-color-adjust: exact; print-color-adjust: exact;
-  }}
-  main {{
-    max-width: 860px; margin: 0 auto; padding: 34px 36px 40px;
-  }}
-  @media print {{
-    html, body {{ font-size: 10.5px; }}
-    main {{ max-width: none; padding: 0; }}
-    section {{ break-inside: avoid; }}
-    tr {{ break-inside: avoid; }}
-  }}
-  header.doc-head {{
-    display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap;
-    border-bottom: 2px solid #111827; padding-bottom: 14px; margin-bottom: 22px;
-  }}
-  h1 {{
-    font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-    font-size: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 3px; color: #111827;
-  }}
-  .subtitle {{ margin: 0; font-size: 12px; color: #4b5563; }}
-  dl.meta {{
-    display: grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 0;
-    font-size: 11px; color: #4b5563;
-  }}
-  dl.meta dt {{ text-align: right; }}
-  dl.meta dd {{ margin: 0; color: #111827; font-weight: 600; }}
-  .mono {{
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-variant-numeric: tabular-nums;
-  }}
-  h2 {{
-    font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-    font-size: 15px; font-weight: 700; color: #111827;
-    margin: 26px 0 10px; padding-bottom: 4px; border-bottom: 1px solid #d1d5db;
-  }}
-  table.ledger {{
-    width: 100%; border-collapse: collapse; margin: 8px 0 12px;
-    border-top: 1.5px solid #111827; border-bottom: 1px solid #d1d5db;
-  }}
-  table.ledger td {{
-    padding: 9px 10px 9px 0; border: 0; vertical-align: baseline;
-  }}
-  .metric-k {{
-    display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7280;
-  }}
-  .metric-v {{
-    display: block; font-size: 18px; font-weight: 700; color: #111827;
-    font-variant-numeric: tabular-nums; margin-top: 1px;
-  }}
-  .prose {{ margin: 0 0 10px; color: #374151; max-width: 74ch; }}
-  .sev-line {{
-    margin: 0 0 12px; font-size: 11.5px; color: #374151;
-    font-variant-numeric: tabular-nums;
-  }}
-  .st-crit {{ color: #991b1b; font-weight: 700; }}
-  .st-high {{ color: #9a3412; font-weight: 700; }}
-  .st-med {{ color: #1f2937; font-weight: 600; }}
-  .st-low {{ color: #6b7280; font-weight: 600; }}
-  .st-pass {{ color: #166534; font-weight: 700; }}
-  table.data {{
-    width: 100%; border-collapse: collapse; margin: 8px 0 6px; font-size: 11.5px;
-    border-top: 1.5px solid #111827; border-bottom: 1.5px solid #111827;
-  }}
-  table.data th {{
-    text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.05em; color: #374151;
-    padding: 7px 8px 7px 0; border-bottom: 1px solid #111827; background: transparent;
-  }}
-  table.data td {{
-    padding: 7px 8px 7px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top;
-  }}
-  table.data tbody tr:last-child td {{ border-bottom: 0; }}
-  table.data th.num, table.data td.num {{ text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; }}
-  .sub {{ display: block; font-size: 10.5px; color: #6b7280; margin-top: 2px; overflow-wrap: break-word; }}
-  .sub.mono {{ word-break: break-all; }}
-  .svg-block {{ margin: 4px 0 14px; }}
-  ol.remediation {{ margin: 6px 0; padding-left: 18px; color: #1f2937; }}
-  ol.remediation li {{ margin-bottom: 5px; }}
-  footer.attest {{
-    margin-top: 28px; padding-top: 10px; border-top: 1.5px solid #111827;
-    font-size: 10.5px; color: #4b5563;
-    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  }}
-</style>
-</head>
-<body>
-<main>
-  <header class="doc-head">
-    <div>
-      <h1>agent-gate Security Audit Report</h1>
-      <p class="subtitle">Runtime policy enforcement, prevented blast radius, and audit chain integrity</p>
-    </div>
-    <dl class="meta">
-      <dt>Window</dt><dd class="mono">{window}</dd>
-      <dt>Generated (UTC)</dt><dd class="mono">{generated}</dd>
-      <dt>Engine</dt><dd class="mono">agent-gate v{version}</dd>
-      <dt>Audit Chain</dt><dd class="mono {chain_cls}">{chain_status} ({verified_lines}/{total_lines})</dd>
-    </dl>
-  </header>
-
-  <section aria-label="Executive Summary">
-    <h2>1. Executive Summary</h2>
-    <table class="ledger" role="presentation">
-      <tr>
-        <td><span class="metric-k">Posture</span><span class="metric-v {grade_cls}">{grade} ({score}/100)</span></td>
-        <td><span class="metric-k">Guard Events</span><span class="metric-v">{events}</span></td>
-        <td><span class="metric-k">Blocked</span><span class="metric-v">{blocks}</span></td>
-        <td><span class="metric-k">Ask / Warn</span><span class="metric-v">{asks}</span></td>
-        <td><span class="metric-k">API Tokens</span><span class="metric-v">{tokens}</span></td>
-      </tr>
-    </table>
-    <p class="prose">{summary}</p>
-  </section>
-"#,
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; base-uri 'none'; form-action 'none';\">\n<title>agent-gate Security Audit Report ({window})</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main>\n  <header class=\"doc-head\">\n    <div>\n      <h1>agent-gate Security Audit Report</h1>\n      <p class=\"subtitle\">Runtime policy enforcement, prevented blast radius, and audit chain integrity</p>\n    </div>\n    <dl class=\"meta\">\n      <dt>Window</dt><dd class=\"mono\">{window}</dd>\n      <dt>Generated (UTC)</dt><dd class=\"mono\">{generated}</dd>\n      <dt>Engine</dt><dd class=\"mono\">agent-gate v{version}</dd>\n      <dt>Audit Chain</dt><dd class=\"mono {chain_cls}\">{chain_status} ({verified_lines}/{total_lines})</dd>\n    </dl>\n  </header>\n  <section aria-label=\"Executive Summary\">\n    <h2>1. Executive Summary</h2>\n    <table class=\"ledger\" role=\"presentation\">\n      <tr>\n        <td><span class=\"metric-k\">Posture</span><span class=\"metric-v {grade_cls}\">{grade} ({score}/100)</span></td>\n        <td><span class=\"metric-k\">Guard Events</span><span class=\"metric-v\">{events}</span></td>\n        <td><span class=\"metric-k\">Blocked</span><span class=\"metric-v\">{blocks}</span></td>\n        <td><span class=\"metric-k\">Ask / Warn</span><span class=\"metric-v\">{asks}</span></td>\n        <td><span class=\"metric-k\">API Tokens</span><span class=\"metric-v\">{tokens}</span></td>\n      </tr>\n    </table>\n    <p class=\"prose\">{summary}</p>\n  </section>\n",
+        css = REPORT_CSS,
         window = safe(&r.window),
         generated = safe(&r.generated_at),
         version = html_escape(version),
@@ -209,14 +133,7 @@ pub fn render_html(r: &ExportReport) -> String {
     let root_sha = r.audit_chain.root_sha256.as_deref().unwrap_or("none");
     let _ = write!(
         html,
-        r#"  <footer class="attest">
-    <div><strong>Audit Chain Root SHA-256:</strong> <span class="mono">{root_sha}</span></div>
-    <div>Verify locally: <span class="mono">agent-gate audit-verify</span></div>
-  </footer>
-</main>
-</body>
-</html>
-"#,
+        "  <footer class=\"attest\">\n    <div><strong>Audit Chain Root SHA-256:</strong> <span class=\"mono\">{root_sha}</span></div>\n    <div>Verify locally: <span class=\"mono\">agent-gate audit-verify</span></div>\n  </footer>\n</main>\n</body>\n</html>\n",
         root_sha = safe(root_sha),
     );
     html

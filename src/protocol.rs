@@ -1,7 +1,7 @@
 //! Provider-agnostic hook payload normalization and native response formatting.
 //!
-//! Works with ANY AI coding agent JSON payload — Claude Code, Cursor, Gemini CLI,
-//! Windsurf, Codex, Copilot, Cline, or unknown future providers — without requiring
+//! Works with ANY AI coding agent JSON payload: Claude Code, Cursor, Gemini CLI,
+//! Windsurf, Codex, Copilot, Cline, or unknown future providers: without requiring
 //! per-provider `command_path` configuration.
 
 use serde_json::Value;

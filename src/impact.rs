@@ -369,7 +369,7 @@ pub fn assess_posture(
     for check in &doctor.checks {
         if check.level == CheckLevel::Fail || check.level == CheckLevel::Warn {
             let line = match &check.fix {
-                Some(fix) => format!("[{}] {}: {} — {}", check.check, check.detail, "Fix", fix),
+                Some(fix) => format!("[{}] {}: {}: {}", check.check, check.detail, "Fix", fix),
                 None => format!("[{}] {}", check.check, check.detail),
             };
             recommendations.push(line);
@@ -377,7 +377,7 @@ pub fn assess_posture(
     }
     if !chain_ok {
         recommendations.push(
-            "[audit-chain] Audit log integrity verification failed — run `agent-gate audit-verify` and inspect for tampering.".to_string(),
+            "[audit-chain] Audit log integrity verification failed: run `agent-gate audit-verify` and inspect for tampering.".to_string(),
         );
     }
 

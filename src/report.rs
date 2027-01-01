@@ -437,7 +437,7 @@ pub fn render_markdown(r: &ExportReport) -> String {
     let mut out = String::new();
     out.push_str("# agent-gate Security Audit Report\n\n");
     out.push_str(&format!(
-        "- **Generated (UTC):** `{}`\n- **Window:** `{}`\n- **Posture Grade:** **{}** (`{}/100` — {})\n- **Audit Chain:** `{}` ({}/{} verified, root SHA-256: `{}`)\n- **Guard Events:** {} total ({} blocked, {} ask/warn)\n- **Token Telemetry:** {} API calls, {} tokens ({} background)\n\n",
+        "- **Generated (UTC):** `{}`\n- **Window:** `{}`\n- **Posture Grade:** **{}** (`{}/100`: {})\n- **Audit Chain:** `{}` ({}/{} verified, root SHA-256: `{}`)\n- **Guard Events:** {} total ({} blocked, {} ask/warn)\n- **Token Telemetry:** {} API calls, {} tokens ({} background)\n\n",
         r.generated_at,
         r.window,
         r.posture.grade,
@@ -652,7 +652,7 @@ fn export_pdf_via_browser(html: &str, pdf_path: &Path) -> Result<()> {
     });
     if !valid_pdf {
         bail!(
-            "headless browser PDF export failed ({}): {}",
+            "headless browser PDF export failed ({}) - {}",
             browser.display(),
             String::from_utf8_lossy(&output.stderr).trim()
         );

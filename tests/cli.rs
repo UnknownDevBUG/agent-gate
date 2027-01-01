@@ -584,7 +584,7 @@ fn universal_hook_handles_cursor_gemini_and_unknown_future_agents() {
     let gem_json: serde_json::Value = serde_json::from_slice(&gem_deny.stdout).unwrap();
     assert_eq!(gem_json["decision"], "deny");
 
-    // Brand-new unknown agent payload shape — auto_extract still catches and blocks it!
+    // Brand-new unknown agent payload shape: auto_extract still catches and blocks it!
     let unknown = hook(
         &pol,
         r#"{"vendor":"future-agent-2027","payload":{"step":{"cmd":"rm -rf /"}}}"#,
@@ -2230,6 +2230,7 @@ fn shield_enable_intercepts_ai_via_symlink_and_disable_cleans_up() {
         .env("HOME", &dir)
         .env("AGENT_GATE_POLICY", &policy)
         .env("AGENT_GATE_AGENT", "antigravity")
+        .env_remove("AGENT_GATE_SHIELD_ACTIVE")
         .args(["-rf", "/"])
         .output()
         .unwrap();
@@ -2252,6 +2253,7 @@ fn shield_enable_intercepts_ai_via_symlink_and_disable_cleans_up() {
         .env("HOME", &dir)
         .env("AGENT_GATE_POLICY", &policy)
         .env("AGENT_GATE_AGENT", "codex")
+        .env_remove("AGENT_GATE_SHIELD_ACTIVE")
         .arg("--version")
         .output()
         .unwrap();

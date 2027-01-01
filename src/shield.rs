@@ -72,30 +72,30 @@ pub fn dispatch(cmd_name: &str) -> ExitCode {
         return ExitCode::from(127);
     };
 
-    // Recursion guard: nested tool invocation already cleared by outer shield.
-    if std::env::var_os(SHIELD_ACTIVE_ENV).is_some() {
-        return exec_real(&real_bin, &args, &clean_path, false);
+    // Recursion guard: only bypass if the exact same shimmed command is re-entering itself.
+    if std::env::var(SHIELD_ACTIVE_ENV).is_ok_and(|v| v == cmd_name) {
+        return exec_real(&real_bin, &args, &clean_path, None);
     }
 
     // Human interactive fast-path (< 0.1 ms proctree check, zero YAML parse on TTY).
     let (policy_path, is_implicit_global) = resolve_shield_policy();
     let mode = proctree::resolve_effective_shield_mode(&policy_path);
     let Some(caller) = proctree::detect_ai_caller_for_mode(mode) else {
-        return exec_real(&real_bin, &args, &clean_path, false);
+        return exec_real(&real_bin, &args, &clean_path, None);
     };
 
     let started = std::time::Instant::now();
     let cfg = match load_shield_policy(&policy_path, is_implicit_global) {
         Ok(c) => c,
         Err(err) => {
-            eprintln!("agent-gate shield: {err:#} (blocking — fail closed)");
+            eprintln!("agent-gate shield: {err:#} (blocking: fail closed)");
             return ExitCode::from(2);
         }
     };
     let compiled = match CompiledPolicy::compile(&cfg.rules) {
         Ok(c) => c,
         Err(err) => {
-            eprintln!("agent-gate shield: invalid policy rules: {err:#} (blocking — fail closed)");
+            eprintln!("agent-gate shield: invalid policy rules: {err:#} (blocking: fail closed)");
             return ExitCode::from(2);
         }
     };
@@ -126,7 +126,7 @@ pub fn dispatch(cmd_name: &str) -> ExitCode {
             evaluation = crate::policy::Evaluation {
                 action: Action::Block,
                 rule: Some("audit-fail-closed".to_string()),
-                reason: Some(format!("audit log unavailable (fail closed): {err}")),
+                reason: Some(format!("audit log unavailable (fail closed) - {err}")),
             };
         }
     }
@@ -139,13 +139,13 @@ pub fn dispatch(cmd_name: &str) -> ExitCode {
     );
 
     if cfg.mode == Mode::Observe || evaluation.action == Action::Allow {
-        return exec_real(&real_bin, &args, &clean_path, true);
+        return exec_real(&real_bin, &args, &clean_path, Some(cmd_name));
     }
 
     if evaluation.action == Action::Ask
         && crate::approve(&cfg, &cmdline, &evaluation, Some(&req.request_id))
     {
-        return exec_real(&real_bin, &args, &clean_path, true);
+        return exec_real(&real_bin, &args, &clean_path, Some(cmd_name));
     }
 
     eprintln!(
@@ -454,14 +454,14 @@ fn exec_real(
     real_bin: &Path,
     args: &[OsString],
     clean_path: &OsString,
-    mark_active: bool,
+    mark_cmd: Option<&str>,
 ) -> ExitCode {
     use std::os::unix::process::CommandExt;
 
     let mut cmd = std::process::Command::new(real_bin);
     cmd.args(args).env("PATH", clean_path);
-    if mark_active {
-        cmd.env(SHIELD_ACTIVE_ENV, "1");
+    if let Some(name) = mark_cmd {
+        cmd.env(SHIELD_ACTIVE_ENV, name);
     }
     let err = cmd.exec();
     eprintln!(
@@ -476,12 +476,12 @@ fn exec_real(
     real_bin: &Path,
     args: &[OsString],
     clean_path: &OsString,
-    mark_active: bool,
+    mark_cmd: Option<&str>,
 ) -> ExitCode {
     let mut cmd = std::process::Command::new(real_bin);
     cmd.args(args).env("PATH", clean_path);
-    if mark_active {
-        cmd.env(SHIELD_ACTIVE_ENV, "1");
+    if let Some(name) = mark_cmd {
+        cmd.env(SHIELD_ACTIVE_ENV, name);
     }
     match cmd.status() {
         Ok(st) => ExitCode::from(st.code().unwrap_or(1) as u8),

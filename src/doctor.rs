@@ -142,7 +142,7 @@ pub fn apply_fixes(policy_path: &Path) -> Vec<FixAction> {
             RepairOutcome::SkippedLocked => actions.push(FixAction {
                 target,
                 status: FixStatus::Skipped,
-                detail: "OS-locked — run `agent-gate unlock --all` before `doctor --fix`"
+                detail: "OS-locked: run `agent-gate unlock --all` before `doctor --fix`"
                     .to_string(),
             }),
             RepairOutcome::Failed(detail) => actions.push(FixAction {
@@ -167,7 +167,7 @@ pub fn apply_fixes(policy_path: &Path) -> Vec<FixAction> {
                 actions.push(FixAction {
                     target,
                     status: FixStatus::Skipped,
-                    detail: "OS-locked — unlock file before `doctor --fix`".to_string(),
+                    detail: "OS-locked: unlock file before `doctor --fix`".to_string(),
                 });
                 continue;
             }
@@ -225,11 +225,67 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
     let cwd = std::env::current_dir().ok();
     let mut checks = Vec::new();
 
-    // 1. Policy load, schema v1 lint, extends resolution, regex compile, and rule lint
-    let cfg: Option<Config> = match crate::load_config(&resolved) {
+    let cfg = check_policy(&resolved, &mut checks);
+    if let Some(ref c) = cfg {
+        check_mode_and_self_protect(c, &mut checks);
+    }
+
+    let locked = lock::is_locked(&resolved);
+    if resolved.exists() {
+        checks.push(check_os_lock(&resolved, locked));
+    }
+
+    let conn_audits = connectors::audit_connectors(cfg.as_ref());
+    checks.push(check_hooks(&conn_audits));
+
+    let mcp_configs = check_mcp(home.as_deref(), cwd.as_deref(), &mut checks);
+    if let Some(ref h) = home {
+        checks.push(check_installed_skills(h, cwd.as_deref()));
+    }
+    checks.push(check_audit_chain(cfg.as_ref()));
+
+    let pass = checks
+        .iter()
+        .filter(|c| c.level == CheckLevel::Pass)
+        .count();
+    let warn = checks
+        .iter()
+        .filter(|c| c.level == CheckLevel::Warn)
+        .count();
+    let fail = checks
+        .iter()
+        .filter(|c| c.level == CheckLevel::Fail)
+        .count();
+
+    let bom = include_bom.then(|| AgentBom {
+        policy_path: resolved,
+        mode: cfg
+            .as_ref()
+            .map(|c| c.mode.as_str().to_string())
+            .unwrap_or_else(|| "missing".to_string()),
+        ast_enabled: cfg!(feature = "ast"),
+        os_locked: locked,
+        workspace_only: cfg.as_ref().is_some_and(|c| c.workspace_only),
+        rules_count: cfg.as_ref().map(|c| c.rules.len()).unwrap_or(0),
+        connectors: conn_audits,
+        mcp_configs,
+    });
+
+    Ok(DoctorReport {
+        pass,
+        warn,
+        fail,
+        checks,
+        fixes: None,
+        bom,
+    })
+}
+
+fn check_policy(resolved: &Path, checks: &mut Vec<CheckItem>) -> Option<Config> {
+    match crate::load_config(resolved) {
         Ok(c) => match CompiledPolicy::compile(&c.rules) {
             Ok(_) => {
-                let mut lints = crate::config::lint_schema(&resolved).unwrap_or_default();
+                let mut lints = crate::config::lint_schema(resolved).unwrap_or_default();
                 lints.extend(policy::lint_rules(&c.rules));
                 if lints.is_empty() {
                     checks.push(CheckItem {
@@ -246,7 +302,7 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
                     checks.push(CheckItem {
                         check: "policy".to_string(),
                         level: CheckLevel::Warn,
-                        detail: format!("{} lint warning(s): {}", lints.len(), lints[0]),
+                        detail: format!("{} lint warning(s) - {}", lints.len(), lints[0]),
                         fix: Some("agent-gate check".to_string()),
                     });
                 }
@@ -271,79 +327,74 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
             });
             None
         }
-    };
-
-    // 2. Active enforcement mode
-    if let Some(ref c) = cfg {
-        if c.mode == Mode::Enforce {
-            checks.push(CheckItem {
-                check: "mode".to_string(),
-                level: CheckLevel::Pass,
-                detail: "enforce (blocking enabled)".to_string(),
-                fix: None,
-            });
-        } else {
-            checks.push(CheckItem {
-                check: "mode".to_string(),
-                level: CheckLevel::Warn,
-                detail: "observe (logging only — dangerous commands are NOT blocked)".to_string(),
-                fix: Some("agent-gate mode enforce".to_string()),
-            });
-        }
-
-        // 3. Self-protection
-        checks.push(if c.self_protect {
-            CheckItem {
-                check: "self-protect".to_string(),
-                level: CheckLevel::Pass,
-                detail: "enabled (policy, hooks, unhook/unlock guarded)".to_string(),
-                fix: None,
-            }
-        } else {
-            CheckItem {
-                check: "self-protect".to_string(),
-                level: CheckLevel::Fail,
-                detail: "disabled — agent can tamper with policy or unhook itself".to_string(),
-                fix: Some("Set `self_protect: true` in agent-gate.yaml".to_string()),
-            }
-        });
-
-        // 3b. Policy pack staleness check (advisory only; never overwrites user rules)
-        if let Some(stale) = check_pack_staleness(c) {
-            checks.push(CheckItem {
-                check: "policy-pack".to_string(),
-                level: CheckLevel::Warn,
-                detail: stale,
-                fix: Some(
-                    "Compare with `agent-gate init --pack strict --output agent-gate.new.yaml`"
-                        .to_string(),
-                ),
-            });
-        }
     }
+}
 
-    // 4. OS policy lock
-    let locked = lock::is_locked(&resolved);
-    if resolved.exists() {
-        checks.push(if locked {
-            CheckItem {
-                check: "os-lock".to_string(),
-                level: CheckLevel::Pass,
-                detail: format!("{} is OS-locked (read-only)", resolved.display()),
-                fix: None,
-            }
-        } else {
-            CheckItem {
-                check: "os-lock".to_string(),
-                level: CheckLevel::Warn,
-                detail: format!("{} is writable by user processes", resolved.display()),
-                fix: Some("agent-gate lock".to_string()),
-            }
+fn check_mode_and_self_protect(c: &Config, checks: &mut Vec<CheckItem>) {
+    checks.push(if c.mode == Mode::Enforce {
+        CheckItem {
+            check: "mode".to_string(),
+            level: CheckLevel::Pass,
+            detail: "enforce (blocking enabled)".to_string(),
+            fix: None,
+        }
+    } else {
+        CheckItem {
+            check: "mode".to_string(),
+            level: CheckLevel::Warn,
+            detail: "observe (logging only; dangerous commands are NOT blocked)".to_string(),
+            fix: Some("agent-gate mode enforce".to_string()),
+        }
+    });
+
+    checks.push(if c.self_protect {
+        CheckItem {
+            check: "self-protect".to_string(),
+            level: CheckLevel::Pass,
+            detail: "enabled (policy, hooks, unhook/unlock guarded)".to_string(),
+            fix: None,
+        }
+    } else {
+        CheckItem {
+            check: "self-protect".to_string(),
+            level: CheckLevel::Fail,
+            detail: "disabled (agent can tamper with policy or unhook itself)".to_string(),
+            fix: Some("Set `self_protect: true` in agent-gate.yaml".to_string()),
+        }
+    });
+
+    if let Some(stale) = check_pack_staleness(c) {
+        checks.push(CheckItem {
+            check: "policy-pack".to_string(),
+            level: CheckLevel::Warn,
+            detail: stale,
+            fix: Some(
+                "Compare with `agent-gate init --pack strict --output agent-gate.new.yaml`"
+                    .to_string(),
+            ),
         });
     }
+}
 
-    // 5. Connector hook integrity
-    let conn_audits = connectors::audit_connectors(cfg.as_ref());
+fn check_os_lock(resolved: &Path, locked: bool) -> CheckItem {
+    if locked {
+        CheckItem {
+            check: "os-lock".to_string(),
+            level: CheckLevel::Pass,
+            detail: format!("{} is OS-locked (read-only)", resolved.display()),
+            fix: None,
+        }
+    } else {
+        CheckItem {
+            check: "os-lock".to_string(),
+            level: CheckLevel::Warn,
+            detail: format!("{} is writable by user processes", resolved.display()),
+            fix: Some("agent-gate lock".to_string()),
+        }
+    }
+}
+
+fn check_hooks(conn_audits: &[ConnectorAudit]) -> CheckItem {
     let detected: Vec<&ConnectorAudit> = conn_audits.iter().filter(|c| c.detected).collect();
     let unhooked: Vec<&str> = detected
         .iter()
@@ -356,7 +407,7 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
         .map(|c| c.name.as_str())
         .collect();
     if !broken_bin.is_empty() {
-        checks.push(CheckItem {
+        CheckItem {
             check: "hooks".to_string(),
             level: CheckLevel::Fail,
             detail: format!(
@@ -364,20 +415,20 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
                 broken_bin.join(", ")
             ),
             fix: Some("agent-gate unhook && agent-gate setup --mcp".to_string()),
-        });
+        }
     } else if !unhooked.is_empty() {
-        checks.push(CheckItem {
+        CheckItem {
             check: "hooks".to_string(),
             level: CheckLevel::Warn,
             detail: format!(
-                "detected agent(s) missing hooks (possibly overwritten by IDE update): {}",
+                "detected agent(s) missing hooks (possibly overwritten by IDE update) - {}",
                 unhooked.join(", ")
             ),
             fix: Some("agent-gate setup --mcp".to_string()),
-        });
+        }
     } else {
         let hooked_n = detected.iter().filter(|c| c.hooked).count();
-        checks.push(CheckItem {
+        CheckItem {
             check: "hooks".to_string(),
             level: CheckLevel::Pass,
             detail: format!(
@@ -385,17 +436,21 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
                 detected.len()
             ),
             fix: None,
-        });
+        }
     }
+}
 
-    // 6. Universal MCP coverage
+fn check_mcp(
+    home: Option<&Path>,
+    cwd: Option<&Path>,
+    checks: &mut Vec<CheckItem>,
+) -> Vec<McpBomEntry> {
     let mut mcp_configs = Vec::new();
-    let mut mcp_wrapped = 0usize;
-    let mut mcp_total = 0usize;
-    if let Some(ref h) = home {
-        for s in mcp_wrap::discover_summaries(h, cwd.as_deref()) {
-            mcp_wrapped += s.wrapped;
-            mcp_total += s.total_stdio;
+    let (mut wrapped, mut total) = (0usize, 0usize);
+    if let Some(h) = home {
+        for s in mcp_wrap::discover_summaries(h, cwd) {
+            wrapped += s.wrapped;
+            total += s.total_stdio;
             mcp_configs.push(McpBomEntry {
                 path: s.path,
                 wrapped: s.wrapped,
@@ -403,151 +458,105 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
             });
         }
     }
-    if mcp_total > mcp_wrapped {
-        checks.push(CheckItem {
+    checks.push(if total > wrapped {
+        CheckItem {
             check: "mcp".to_string(),
             level: CheckLevel::Warn,
             detail: format!(
-                "{}/{} stdio MCP server(s) wrapped ({} unwrapped)",
-                mcp_wrapped,
-                mcp_total,
-                mcp_total - mcp_wrapped
+                "{wrapped}/{total} stdio MCP server(s) wrapped ({} unwrapped)",
+                total - wrapped
             ),
             fix: Some("agent-gate mcp-wrap".to_string()),
-        });
+        }
     } else {
-        checks.push(CheckItem {
+        CheckItem {
             check: "mcp".to_string(),
             level: CheckLevel::Pass,
-            detail: format!("{mcp_wrapped}/{mcp_total} stdio MCP server(s) protected"),
+            detail: format!("{wrapped}/{total} stdio MCP server(s) protected"),
             fix: None,
-        });
-    }
+        }
+    });
+    mcp_configs
+}
 
-    // 7. Installed skills & MCP security scan
-    if let Some(ref h) = home {
-        match scan::scan_installed(h, cwd.as_deref()) {
-            Ok((targets, findings)) => {
-                let high = findings
-                    .iter()
-                    .filter(|f| f.severity == Severity::High)
-                    .count();
-                let med = findings.len().saturating_sub(high);
-                if high > 0 {
-                    checks.push(CheckItem {
-                        check: "skills-scan".to_string(),
-                        level: CheckLevel::Fail,
-                        detail: format!(
-                            "{high} high, {med} medium finding(s) across {} installed location(s)",
-                            targets.len()
-                        ),
-                        fix: Some("agent-gate scan-installed".to_string()),
-                    });
-                } else if med > 0 {
-                    checks.push(CheckItem {
-                        check: "skills-scan".to_string(),
-                        level: CheckLevel::Warn,
-                        detail: format!(
-                            "{med} medium finding(s) across {} installed location(s)",
-                            targets.len()
-                        ),
-                        fix: Some("agent-gate scan-installed".to_string()),
-                    });
-                } else {
-                    checks.push(CheckItem {
-                        check: "skills-scan".to_string(),
-                        level: CheckLevel::Pass,
-                        detail: format!("clean across {} installed location(s)", targets.len()),
-                        fix: None,
-                    });
+fn check_installed_skills(home: &Path, cwd: Option<&Path>) -> CheckItem {
+    match scan::scan_installed(home, cwd) {
+        Ok((targets, findings)) => {
+            let high = findings
+                .iter()
+                .filter(|f| f.severity == Severity::High)
+                .count();
+            let med = findings.len().saturating_sub(high);
+            if high > 0 {
+                CheckItem {
+                    check: "skills-scan".to_string(),
+                    level: CheckLevel::Fail,
+                    detail: format!(
+                        "{high} high, {med} medium finding(s) across {} installed location(s)",
+                        targets.len()
+                    ),
+                    fix: Some("agent-gate scan-installed".to_string()),
                 }
-            }
-            Err(err) => {
-                checks.push(CheckItem {
+            } else if med > 0 {
+                CheckItem {
                     check: "skills-scan".to_string(),
                     level: CheckLevel::Warn,
-                    detail: format!("scan error: {err:#}"),
+                    detail: format!(
+                        "{med} medium finding(s) across {} installed location(s)",
+                        targets.len()
+                    ),
                     fix: Some("agent-gate scan-installed".to_string()),
-                });
+                }
+            } else {
+                CheckItem {
+                    check: "skills-scan".to_string(),
+                    level: CheckLevel::Pass,
+                    detail: format!("clean across {} installed location(s)", targets.len()),
+                    fix: None,
+                }
             }
         }
+        Err(err) => CheckItem {
+            check: "skills-scan".to_string(),
+            level: CheckLevel::Warn,
+            detail: format!("scan error: {err:#}"),
+            fix: Some("agent-gate scan-installed".to_string()),
+        },
     }
+}
 
-    // 8. Tamper-evident audit chain verification
+fn check_audit_chain(cfg: Option<&Config>) -> CheckItem {
     let audit_path = audit::resolve_path(
-        &cfg.as_ref()
-            .map(|c| c.audit.path.clone())
+        &cfg.map(|c| c.audit.path.clone())
             .unwrap_or_else(|| Config::default().audit.path),
     );
     match audit::verify_chain(&audit_path) {
-        Ok(rep) if rep.is_ok() => {
-            checks.push(CheckItem {
-                check: "audit-chain".to_string(),
-                level: CheckLevel::Pass,
-                detail: format!(
-                    "{} verified, {} legacy ({} total entries)",
-                    rep.verified_lines, rep.legacy_lines, rep.total_lines
-                ),
-                fix: None,
-            });
-        }
-        Ok(rep) => {
-            checks.push(CheckItem {
-                check: "audit-chain".to_string(),
-                level: CheckLevel::Fail,
-                detail: format!("{} integrity error(s): {}", rep.errors.len(), rep.errors[0]),
-                fix: Some("agent-gate audit-verify".to_string()),
-            });
-        }
-        Err(err) => {
-            checks.push(CheckItem {
-                check: "audit-chain".to_string(),
-                level: CheckLevel::Warn,
-                detail: format!("could not verify {}: {err:#}", audit_path.display()),
-                fix: None,
-            });
-        }
+        Ok(rep) if rep.is_ok() => CheckItem {
+            check: "audit-chain".to_string(),
+            level: CheckLevel::Pass,
+            detail: format!(
+                "{} verified, {} legacy ({} total entries)",
+                rep.verified_lines, rep.legacy_lines, rep.total_lines
+            ),
+            fix: None,
+        },
+        Ok(rep) => CheckItem {
+            check: "audit-chain".to_string(),
+            level: CheckLevel::Fail,
+            detail: format!(
+                "{} integrity error(s) - {}",
+                rep.errors.len(),
+                rep.errors[0]
+            ),
+            fix: Some("agent-gate audit-verify".to_string()),
+        },
+        Err(err) => CheckItem {
+            check: "audit-chain".to_string(),
+            level: CheckLevel::Warn,
+            detail: format!("could not verify {}: {err:#}", audit_path.display()),
+            fix: None,
+        },
     }
-
-    let pass = checks
-        .iter()
-        .filter(|c| c.level == CheckLevel::Pass)
-        .count();
-    let warn = checks
-        .iter()
-        .filter(|c| c.level == CheckLevel::Warn)
-        .count();
-    let fail = checks
-        .iter()
-        .filter(|c| c.level == CheckLevel::Fail)
-        .count();
-
-    let bom = if include_bom {
-        Some(AgentBom {
-            policy_path: resolved,
-            mode: cfg
-                .as_ref()
-                .map(|c| c.mode.as_str().to_string())
-                .unwrap_or_else(|| "missing".to_string()),
-            ast_enabled: cfg!(feature = "ast"),
-            os_locked: locked,
-            workspace_only: cfg.as_ref().is_some_and(|c| c.workspace_only),
-            rules_count: cfg.as_ref().map(|c| c.rules.len()).unwrap_or(0),
-            connectors: conn_audits,
-            mcp_configs,
-        })
-    } else {
-        None
-    };
-
-    Ok(DoctorReport {
-        pass,
-        warn,
-        fail,
-        checks,
-        fixes: None,
-        bom,
-    })
 }
 
 fn print_human(report: &DoctorReport) {
@@ -558,7 +567,7 @@ fn print_human(report: &DoctorReport) {
         } else {
             println!("fixes:");
             for f in fixes {
-                println!("  [{:<5}] {} — {}", f.status.as_str(), f.target, f.detail);
+                println!("  [{:<5}] {}: {}", f.status.as_str(), f.target, f.detail);
             }
             println!();
         }

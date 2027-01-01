@@ -163,7 +163,7 @@ pub(super) fn enforce_outbound_dlp(
         status_text: "Forbidden",
         reason: &dlp_reason,
         command: ctx.endpoint.to_string(),
-        client_message: format!("agent-gate: outbound request blocked — {dlp_reason}"),
+        client_message: format!("agent-gate: outbound request blocked: {dlp_reason}"),
     };
     write_block_response(client, ctx, &ev)?;
     Ok(true)

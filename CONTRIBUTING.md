@@ -39,17 +39,19 @@ cargo test --features ast
 
 | File | Purpose |
 | --- | --- |
-| `src/main.rs` | CLI (clap) entrypoint and command dispatch (`29` subcommands) |
+| `src/main.rs` | CLI (clap) entrypoint, multi-call `argv[0]` shim dispatch, and command dispatch (`30` subcommands) |
 | `src/cli_ops.rs` | CLI command handlers (`hook`, `eval`, `check`, `init`, `logs`, `show-config`, `allow`, `report`) |
 | `src/security.rs` | central fail-closed evaluation pipeline (`self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, policy, session taint) |
 | `src/taint.rs` | cross-turn file-locked TTL session taint tracker (`UNTRUSTED_INPUT`, `SENSITIVE_READ`, Lethal Trifecta) |
 | `src/config.rs` | YAML policy schema, loader, and `extends:` inheritance |
 | `src/config_allow.rs` | lock-safe first-match `allow` rule insertion (`agent-gate allow`) |
 | `src/connectors.rs` | data-driven `setup`, `unhook`, `mode`, `status`, `env`, custom connectors, and hook audit/repair |
+| `src/connector_hooks.rs` | JSON hook mutation and binary inspection for `hooks.<Event>` and Antigravity named-hook schemas |
 | `src/doctor.rs` | machine-wide guardrail health audit (`doctor --fix`) and Agent Bill of Materials (`doctor --bom`) |
 | `src/mcp_wrap.rs` | universal JSON, Zed JSONC, and Codex TOML MCP discovery and `mcp-wrap` / `--undo` |
 | `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
 | `src/policy.rs` | `CompiledPolicy`, `rule.tool` filter, `self_protect`, workspace jail, `ASI06` memory guard, circuit breaker |
+| `src/proctree.rs` | zero-spawn native parent process-tree inspection (macOS `libSystem` / Linux `/proc`) for AI attribution |
 | `src/protocol.rs` | universal PreToolUse & PostToolUse payload extraction and native response formatting |
 | `src/alerts.rs` | best-effort webhook alerts (`generic`, `slack`, `discord`) with redaction |
 | `src/lock.rs` | OS-level read-only / immutable policy lock (`lock` / `unlock`) |
@@ -73,6 +75,7 @@ cargo test --features ast
 | `src/report.rs` | redacted guard & token report exporter (`text`, `json`, `csv`, `md`, `sarif`, `--pdf`) |
 | `src/report_html.rs` | print-ready A4 HTML audit report generator (Booktabs layout, inline SVG, `script-src 'none'`) |
 | `src/shell.rs` | `wrap` / `run` and `shell` shim (`-c`, script files, piped `-s`, startup env scrub) |
+| `src/shield.rs` | vendor-agnostic Universal PATH Shield (`shield enable\|disable\|status`, multi-call `argv[0]` dispatch) |
 | `src/ast.rs` | semantic `rm`/`git` argument normalization and optional `tree-sitter-bash` AST expansion |
 | `src/approval.rs` | Telegram out-of-band approval, fails closed |
 | `src/audit.rs` | hash-chained SHA-256 audit JSONL, O(1) reverse-seek `tail`, verification, redaction, atomic pruning |

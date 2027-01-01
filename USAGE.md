@@ -108,14 +108,24 @@ cargo install --path . --locked --features ast   # adds tree-sitter-bash AST exp
 | Claude Code | `PreToolUse` (`Bash\|Read\|Write\|Edit\|WebFetch`) and `PostToolUse` (`Read\|WebFetch\|Bash`) | Native JSON `ask` / `deny` (exit `0`) |
 | Cursor | `beforeShellExecution` (`failClosed: true`) | Native JSON `allow` / `ask` / `deny` (exit `0`) |
 | Gemini CLI | `BeforeTool` (`.*`) and `AfterTool` (`.*`) | Native JSON `allow` / `deny` (exit `0`) |
+| Antigravity (`agy`) | `PreToolUse` (`*`) and `PostToolUse` (`*`) in `~/.gemini/config/hooks.json` | Strict protojson `allow` / `ask` / `deny` / `{}` (exit `0`) |
+| Codex CLI | `PreToolUse` (`.*`) and `PostToolUse` (`.*`) in `~/.codex/hooks.json` (`AGENT_GATE_AGENT=codex`) | Native JSON `ask` / `deny` (exit `0`) |
 | Windsurf | `pre_run_command` | Exit `2` + redacted stderr |
 | Other CLI agents / local LLMs | `agent-gate wrap -- <cmd>` or custom YAML `connectors:` | Exit `2` + redacted stderr |
 
-For any terminal agent without native hooks (Aider, Codex, DeepSeek, Ollama wrappers):
+For any terminal agent without native hooks (Aider, Codex, DeepSeek, Ollama wrappers), either wrap one command (`agent-gate wrap -- <cmd>`) or enable the **Universal PATH Shield** once so every AI agent on the machine is intercepted automatically without per-vendor hook files:
 
 ```sh
+# One-time machine-wide shield (macOS / Linux): human terminal commands pass through fast; AI calls are gated
+agent-gate shield enable
+agent-gate shield status
+agent-gate shield disable   # clean uninstall (restores ~/.zshenv / ~/.zprofile)
+
+# Or wrap a single agent invocation
 agent-gate wrap -- <your-agent-command>
 ```
+
+`shield` places lightweight symlinks (`rm`, `git`, `curl`, `wget`, `ssh`, `scp`, `nc`, `chmod`, `chown`, `sudo`, `sh`, `bash`, `zsh`, `python3`) in `~/.local/share/agent-gate/shims/` pointing back to the single `agent-gate` binary (`argv[0]` multi-call dispatch). On each call it inspects the parent process tree natively (`proc_pidinfo` on macOS, `/proc` on Linux, `< 0.1 ms` with zero subprocess spawn): interactive human terminal commands `exec()` straight through, while commands spawned under any AI agent (`antigravity`, `codex`, `claude`, `cursor`, `gemini`, `zed`, `ollama`, `external_agents/*`) are evaluated and logged live to `audit.jsonl`.
 
 `wrap` points `SHELL` at `~/.local/share/agent-gate/shell-wrapper`, checks `-c`, script files, and piped `-s` stdin up to `1 MiB`, and strips `BASH_ENV`, `ENV`, `ZDOTDIR`, `CDPATH`, and `BASH_FUNC_*` before starting the real shell.
 
@@ -337,12 +347,12 @@ For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGEN
 
 ## 4. Command and policy reference
 
-### CLI commands (29 subcommands)
+### CLI commands (30 subcommands)
 
 | Group | Command | Purpose |
 | --- | --- | --- |
 | **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `allow`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), prepend quick-allow rules, validate YAML/regex/shadowing, and dry-run commands |
-| **Enforcement** | `hook`, `mcp-proxy`, `mcp-http-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox` | Gate hooks (including cross-turn session taint), wrap stdio & remote HTTP/SSE MCP servers (with `agent-gate.lock` drift enforcement), wrap `$SHELL`, and isolate processes in the OS kernel |
+| **Enforcement** | `hook`, `mcp-proxy`, `mcp-http-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox`, `shield` | Gate hooks (including cross-turn session taint), wrap stdio & remote HTTP/SSE MCP servers, run vendor-agnostic Universal PATH Shield (`shield`), wrap `$SHELL`, and isolate processes in the OS kernel |
 | **Hardening** | `lock`, `unlock`, `lockfile` | OS-level read-only lock (`chflags uchg` / `chmod 0444`) on policy/hooks and SHA-256 supply-chain lockfile (`agent-gate.lock` `update`/`verify`/`--probe`) |
 | **Scanning** | `scan`, `scan-installed`, `scan-repo` | Detect prompt injection, invisible Unicode smuggling, live secrets, and repo pre-trust traps |
 | **Audit & Monitor** | `logs`, `audit-verify`, `doctor`, `report`, `proxy`, `tui`, `status` | Inspect logs, verify SHA-256 chain, run 8-point AIBOM audit, proxy/DLP traffic, and open Live Monitor |

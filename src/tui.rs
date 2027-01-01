@@ -802,6 +802,12 @@ pub fn agent_style(agent: &str) -> Style {
         "gemini" => Style::default()
             .fg(Color::Blue)
             .add_modifier(Modifier::BOLD),
+        "antigravity" => Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
+        "codex" => Style::default()
+            .fg(Color::LightYellow)
+            .add_modifier(Modifier::BOLD),
         "windsurf" => Style::default()
             .fg(Color::LightCyan)
             .add_modifier(Modifier::BOLD),
@@ -1019,12 +1025,14 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
         cols[1],
     );
 
-    let mut conn_lines: Vec<Line> = app
-        .meta
-        .connectors
-        .connectors
-        .iter()
-        .take(4)
+    let mut sorted_conns: Vec<&(String, bool, bool)> =
+        app.meta.connectors.connectors.iter().collect();
+    sorted_conns.sort_by_key(|(_, detected, hooked)| (!*hooked, !*detected));
+    let detected_total = sorted_conns.iter().filter(|(_, d, _)| *d).count();
+    let hooked_total = sorted_conns.iter().filter(|(_, d, h)| *d && *h).count();
+    let mut conn_lines: Vec<Line> = sorted_conns
+        .into_iter()
+        .take(3)
         .map(|(name, detected, hooked)| {
             let (dot, st, col) = if *hooked {
                 ("● ", "hooked", Color::Green)
@@ -1040,6 +1048,28 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
             ])
         })
         .collect();
+    let shield_col = if app.meta.connectors.shield_shims > 0 {
+        Color::Green
+    } else {
+        Color::DarkGray
+    };
+    let shield_lbl = if app.meta.connectors.shield_shims > 0 {
+        format!("active ({} shims)", app.meta.connectors.shield_shims)
+    } else {
+        "off (shield enable)".to_string()
+    };
+    conn_lines.push(Line::from(vec![
+        Span::styled(
+            if app.meta.connectors.shield_shims > 0 {
+                "● "
+            } else {
+                "○ "
+            },
+            Style::default().fg(shield_col),
+        ),
+        Span::raw("Univ Shield "),
+        Span::styled(shield_lbl, Style::default().fg(shield_col)),
+    ]));
     let mcp_col = if app.meta.connectors.mcp_total > 0
         && app.meta.connectors.mcp_wrapped == app.meta.connectors.mcp_total
     {
@@ -1049,16 +1079,21 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
     } else {
         Color::DarkGray
     };
+    let mcp_label = if detected_total > 3 {
+        format!(
+            "{}/{} ({hooked_total}/{detected_total} hooks)",
+            app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
+        )
+    } else {
+        format!(
+            "{}/{}",
+            app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
+        )
+    };
     conn_lines.push(Line::from(vec![
         Span::styled("● ", Style::default().fg(mcp_col)),
         Span::raw("MCP Proxy   "),
-        Span::styled(
-            format!(
-                "{}/{}",
-                app.meta.connectors.mcp_wrapped, app.meta.connectors.mcp_total
-            ),
-            Style::default().fg(mcp_col),
-        ),
+        Span::styled(mcp_label, Style::default().fg(mcp_col)),
     ]));
     frame.render_widget(
         Paragraph::new(conn_lines).block(Block::default().borders(Borders::ALL).title(" shields ")),
@@ -1187,6 +1222,7 @@ mod tests {
                 connectors: Vec::new(),
                 mcp_wrapped: 0,
                 mcp_total: 0,
+                shield_shims: 0,
             },
             rss_kb: Some(4096),
         }

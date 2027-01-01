@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "binary_mb": 4.54,
   "runs": 20,
-  "tests_ast": 145,
+  "tests_ast": 152,
   "workloads": {
     "small_allow": {
       "label": "hook allow (small log)",

@@ -6,6 +6,7 @@ mod broker;
 mod cli_ops;
 mod config;
 mod config_allow;
+mod connector_hooks;
 mod connectors;
 mod doctor;
 mod egress;
@@ -18,6 +19,7 @@ mod mcp_http;
 mod mcp_wrap;
 mod packs;
 mod policy;
+mod proctree;
 mod protocol;
 mod proxy;
 mod report;
@@ -26,6 +28,7 @@ mod sandbox;
 mod scan;
 mod security;
 mod shell;
+mod shield;
 mod taint;
 mod traffic;
 mod tui;
@@ -62,7 +65,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Auto-discover installed AI agents (Claude, Cursor, Gemini, Windsurf + custom) and attach hooks
+    /// Auto-discover installed AI agents (Claude, Cursor, Gemini, Antigravity, Codex, Windsurf + custom) and attach hooks
     Setup {
         /// Initial mode: observe (log only) or enforce
         #[arg(long, default_value = "observe")]
@@ -70,7 +73,7 @@ enum Command {
         /// Built-in policy pack: default, strict, or paranoid
         #[arg(long, default_value = "strict")]
         pack: String,
-        /// Target agent(s): all, claude, cursor, gemini, windsurf, or custom connector name
+        /// Target agent(s): all, claude, cursor, gemini, antigravity, codex, windsurf, or custom connector name
         #[arg(long, default_value = "all")]
         agent: String,
         /// Also auto-discover and wrap all stdio MCP servers across installed clients
@@ -346,6 +349,14 @@ enum Command {
         )]
         command: Vec<String>,
     },
+    /// Enable, disable, or inspect vendor-agnostic Universal PATH Shield (`enable`, `disable`, `status`)
+    Shield {
+        /// Action: enable, disable, or status
+        action: String,
+        /// Optional comma-separated command list to shim (default: rm,git,curl,wget,ssh,scp,nc,chmod,chown,sudo,sh,bash,zsh,python3)
+        #[arg(long)]
+        cmds: Option<String>,
+    },
     /// Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report)
     Tui {
         /// Initial tab: guard, tokens, settings, or report
@@ -355,6 +366,9 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    if let Some(shim_cmd) = shield::invoked_shim_name() {
+        return shield::dispatch(&shim_cmd);
+    }
     let cli = Cli::parse();
     let is_hook = matches!(&cli.command, Command::Hook);
     match run(cli) {
@@ -600,6 +614,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &command,
             )
         }
+        Command::Shield { action, cmds } => shield::run_cli(&action, cmds.as_deref()),
         Command::Tui { tab } => cli_ops::run_tui(&policy_path, &tab),
     }
 }
@@ -739,6 +754,7 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
     let session_id = payload
         .get("session_id")
         .or_else(|| payload.get("sessionId"))
+        .or_else(|| payload.get("conversationId"))
         .and_then(Value::as_str)
         .map(str::to_string);
     let (req_id, mut evaluation) = evaluate_hook_request(
@@ -835,6 +851,15 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
             println!("{}", protocol::gemini_output("deny", &reason));
             Ok(ExitCode::SUCCESS)
         }
+        action if fmt == Format::Antigravity => {
+            let decision = match action {
+                Action::Ask => "ask",
+                _ => "deny",
+            };
+            let reason = protocol::format_reason(action, primary_cmd, &evaluation);
+            println!("{}", protocol::antigravity_output(decision, &reason));
+            Ok(ExitCode::SUCCESS)
+        }
         Action::Ask => {
             if approve(
                 &config,
@@ -869,8 +894,16 @@ fn run_hook(policy_path: &Path) -> Result<ExitCode> {
 fn emit_allow(fmt: Format) {
     match fmt {
         Format::Cursor => println!(r#"{{"permission":"allow"}}"#),
-        Format::Gemini => println!(r#"{{"decision":"allow"}}"#),
+        Format::Gemini | Format::Antigravity => println!(r#"{{"decision":"allow"}}"#),
         Format::Claude | Format::Generic | Format::Auto => {}
+    }
+}
+
+fn emit_post_allow(fmt: Format) {
+    match fmt {
+        // Antigravity PostToolUse protojson schema only accepts `overwriteResult` (empty `{}` = pass).
+        Format::Antigravity => println!("{{}}"),
+        other => emit_allow(other),
     }
 }
 
@@ -887,6 +920,7 @@ fn handle_post_tool_hook(
     let session_id = payload
         .get("session_id")
         .or_else(|| payload.get("sessionId"))
+        .or_else(|| payload.get("conversationId"))
         .and_then(Value::as_str);
     taint::record_post_tool_taint(
         config,
@@ -913,7 +947,7 @@ fn handle_post_tool_hook(
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let Some((rule_id, msg)) = hit else {
-        emit_allow(fmt);
+        emit_post_allow(fmt);
         return ExitCode::SUCCESS;
     };
 
@@ -951,7 +985,7 @@ fn handle_post_tool_hook(
     );
 
     if config.mode == Mode::Observe {
-        emit_allow(fmt);
+        emit_post_allow(fmt);
         return ExitCode::SUCCESS;
     }
 
@@ -967,6 +1001,10 @@ fn handle_post_tool_hook(
         }
         Format::Gemini => {
             println!("{}", protocol::gemini_output("deny", &full_reason));
+            ExitCode::SUCCESS
+        }
+        Format::Antigravity => {
+            println!("{}", protocol::antigravity_post_tool_output(&full_reason));
             ExitCode::SUCCESS
         }
         Format::Generic | Format::Auto => {

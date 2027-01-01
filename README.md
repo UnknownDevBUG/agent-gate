@@ -76,6 +76,7 @@ Works with **any CLI agent or local model** via native hooks, universal MCP wrap
 - **Formal security audit reports (`agent-gate report`):** export print-ready A4 HTML with inline SVG OWASP `ASI01`–`ASI10` charts and Posture Grade (`A`–`F`), Markdown (`--format md`), SARIF 2.1.0 (`--format sarif`), or opt-in `--pdf` via an installed system browser. Every field is redacted and HTML-escaped under `script-src 'none'`.
 - **Cross-Turn Session Taint (`ASI01`/`ASI02`):** tracks file-locked TTL taint tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` across tool calls and escalates subsequent outbound/exec sinks (`curl`, `git push`, `WebFetch`) from `allow` to `ask`, or `block` on the Lethal Trifecta (`UNTRUSTED_INPUT` + `SENSITIVE_READ` + sink), with zero false positives on isolated local commands.
 - **Supply-Chain Lockfile (`agent-gate lockfile`, `ASI04`):** pins SHA-256 hashes of MCP server commands/binaries, canonical `tools/list` schemas (`--probe`), and skill/instruction files in deterministic `agent-gate.lock`; `mcp-proxy` fails closed in `enforce` mode if runtime tool schemas drift.
+- **Universal PATH Shield (`agent-gate shield`, macOS/Linux):** vendor-agnostic multi-call shims (`argv[0]`) paired with zero-spawn parent process-tree inspection (`libSystem` / `/proc`, `< 0.1 ms`). Human terminal commands fast-path straight to the real binary via `exec()`, while commands launched under any AI agent on the machine flow through the central policy engine and stream live to `agent-gate tui` with zero per-vendor hook setup.
 - **OS Kernel Sandbox & Egress Bridge (`agent-gate sandbox`):** enforces credential read blocks (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, workspace `.env`/keys) and write confinement to `$PWD` inside macOS `sandbox-exec` or Linux `bwrap`, with `--no-net` offline isolation and `--allow-host <DOMAIN>` (macOS Seatbelt single-port kernel egress bridge blocking direct TCP/DNS, unlisted domains, and SSRF/DNS-rebinding IPs).
 - **Outbound Proxy DLP & Secret Broker (`agent-gate proxy`, `run --broker`):** inspects local LLM API requests on `127.0.0.1`, returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies, strips live API keys from child env under `--broker` (`ASI03`, child sees only `AG_TOK_*` dummy tokens; real keys inject strictly on bound hosts), and logs redacted token metadata only.
 
@@ -126,7 +127,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 | `hook` block (Unknown agent `auto_extract`) | `9.8 ms` | `10.3 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `145` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.54 MB`** | Single native binary (`v2.0.0`, `152` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -145,8 +146,9 @@ One-line installer for macOS (Apple Silicon/Intel) and Linux (`x86_64`). Downloa
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/UnknownDevBUG/agent-gate/main/install.sh | sh
-agent-gate setup --mcp              # hooks Claude/Cursor/Gemini/Windsurf + wraps stdio MCP configs
-agent-gate status                   # inspect hooked agents, discovered MCP configs, policy, and audit counts
+agent-gate setup --mcp              # hooks Claude/Cursor/Gemini/Antigravity/Codex/Windsurf + wraps MCP configs
+agent-gate shield enable            # optional: universal PATH shims catching EVERY AI agent via process tree
+agent-gate status                   # inspect hooked agents, Universal Shield, MCP configs, and audit counts
 agent-gate mode enforce             # switch from observe to enforce when ready
 ```
 
@@ -239,7 +241,7 @@ extra_paths:                        # optional fallbacks when command_path is ab
   - tool_input.file_path
   - tool_input.url
 auto_extract: true                  # extract commands/paths/URLs from any JSON hook schema
-format: auto                        # auto | claude | cursor | gemini | generic
+format: auto                        # auto | claude | cursor | gemini | antigravity | generic
 
 audit:
   path: ~/.local/share/agent-gate/audit.jsonl
@@ -308,7 +310,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 <!-- BEGIN:CLI-TABLE -->
 | Command | Purpose |
 | --- | --- |
-| `setup [--mode <MODE>] [--pack <PACK>] [--agent <AGENT>] [--mcp] [--dry-run]` | Auto-discover installed AI agents (Claude, Cursor, Gemini, Windsurf + custom) and attach hooks |
+| `setup [--mode <MODE>] [--pack <PACK>] [--agent <AGENT>] [--mcp] [--dry-run]` | Auto-discover installed AI agents (Claude, Cursor, Gemini, Antigravity, Codex, Windsurf + custom) and attach hooks |
 | `unhook [--agent <AGENT>] [--dry-run]` | Remove agent-gate hooks from AI agent configurations |
 | `mcp-wrap [--file FILE] [--undo] [--dry-run]` | Discover JSON, Zed JSONC, and Codex TOML configs and wrap stdio servers with mcp-proxy |
 | `env` | Print a shell snippet (`eval "$(agent-gate env)"`) to guard any CLI agent via `ag <cmd>` |
@@ -336,6 +338,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `unlock [--all]` | Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all) |
 | `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
 | `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
+| `shield <action> [--cmds <CMDS>]` | Enable, disable, or inspect vendor-agnostic Universal PATH Shield (`enable`, `disable`, `status`) |
 | `tui [--tab <TAB>]` | Open the interactive Live Monitor TUI (Guard, Tokens & Traffic, Settings, Report) |
 <!-- END:CLI-TABLE -->
 

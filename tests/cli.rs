@@ -2091,3 +2091,187 @@ for line in sys.stdin:
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn antigravity_and_codex_setup_and_native_hook_roundtrip() {
+    let dir = temp_dir("agy-codex");
+    fs::create_dir_all(dir.join(".gemini/antigravity-cli")).unwrap();
+    fs::create_dir_all(dir.join(".codex")).unwrap();
+    let policy = dir.join("agent-gate.yaml");
+
+    // 1. `setup` auto-detects Antigravity and Codex CLI and installs their native hook configs.
+    let setup = Command::new(bin())
+        .env("HOME", &dir)
+        .args([
+            "--policy",
+            policy.to_str().unwrap(),
+            "setup",
+            "--mode",
+            "enforce",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        setup.status.success(),
+        "setup failed: {}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    let agy_hooks_path = dir.join(".gemini/config/hooks.json");
+    let codex_hooks_path = dir.join(".codex/hooks.json");
+    assert!(
+        agy_hooks_path.exists(),
+        "expected ~/.gemini/config/hooks.json"
+    );
+    assert!(codex_hooks_path.exists(), "expected ~/.codex/hooks.json");
+    let agy_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&agy_hooks_path).unwrap()).unwrap();
+    assert_eq!(agy_json["agent-gate"]["PreToolUse"][0]["matcher"], "*");
+    let codex_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&codex_hooks_path).unwrap()).unwrap();
+    assert!(codex_json["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("AGENT_GATE_AGENT=codex"));
+
+    let invoke_hook = |payload: &str| {
+        let mut child = Command::new(bin())
+            .env("HOME", &dir)
+            .args(["--policy", policy.to_str().unwrap(), "hook"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // 2. Antigravity PreToolUse deny returns strict protojson `{"decision":"deny","reason":...}` exit 0.
+    let deny_payload = r#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"rm -rf /"}}}"#;
+    let out = invoke_hook(deny_payload);
+    assert!(
+        out.status.success(),
+        "Antigravity hook must exit 0 with JSON decision"
+    );
+    let dec: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(dec["decision"], "deny");
+    assert!(dec["reason"]
+        .as_str()
+        .unwrap()
+        .contains("block-destructive-rm"));
+
+    // 3. Antigravity PostToolUse clean returns empty `{}` with exit 0.
+    let post_payload = r#"{"conversationId":"conv-1","hookEventName":"PostToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"ls"}}}"#;
+    let post_out = invoke_hook(post_payload);
+    assert!(post_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&post_out.stdout).trim(), "{}");
+
+    // 4. `unhook` removes both cleanly.
+    let unhook = Command::new(bin())
+        .env("HOME", &dir)
+        .args(["--policy", policy.to_str().unwrap(), "unhook"])
+        .output()
+        .unwrap();
+    assert!(unhook.status.success());
+    let agy_after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&agy_hooks_path).unwrap()).unwrap();
+    assert!(agy_after.get("agent-gate").is_none());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn shield_enable_intercepts_ai_via_symlink_and_disable_cleans_up() {
+    use std::os::unix::fs::symlink;
+
+    let dir = temp_dir("shield-e2e");
+    let policy = dir.join("agent-gate.yaml");
+    let audit_file = dir.join("audit.jsonl");
+    fs::write(
+        &policy,
+        format!(
+            "version: 1\nmode: enforce\nself_protect: true\naudit:\n  path: {}\nrules:\n  - name: block-destructive-rm\n    pattern: '(?i)\\brm\\s+-rf\\s+/'\n    action: block\n    reason: destructive delete\n",
+            audit_file.display()
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join(".zshenv"), "export KEEP_ME=1\n").unwrap();
+
+    // 1. Enable shield inside fake HOME with custom small command list.
+    let en = Command::new(bin())
+        .env("HOME", &dir)
+        .args(["shield", "enable", "--cmds", "rm,git"])
+        .output()
+        .unwrap();
+    assert!(
+        en.status.success(),
+        "shield enable failed: {}",
+        String::from_utf8_lossy(&en.stderr)
+    );
+    let shims_dir = dir.join(".local/share/agent-gate/shims");
+    assert!(shims_dir.join("rm").symlink_metadata().is_ok());
+    assert!(shims_dir.join("git").symlink_metadata().is_ok());
+    let zshenv = fs::read_to_string(dir.join(".zshenv")).unwrap();
+    assert!(zshenv.contains("KEEP_ME=1"));
+    assert!(zshenv.contains("# >>> agent-gate shield >>>"));
+
+    // 2. Symlink our test binary directly so argv[0] multi-call dispatch runs `rm` as an AI caller.
+    let test_rm = shims_dir.join("rm");
+    let _ = fs::remove_file(&test_rm);
+    symlink(bin(), &test_rm).unwrap();
+
+    let blocked = Command::new(&test_rm)
+        .env("HOME", &dir)
+        .env("AGENT_GATE_POLICY", &policy)
+        .env("AGENT_GATE_AGENT", "antigravity")
+        .args(["-rf", "/"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        blocked.status.code(),
+        Some(2),
+        "expected shield to block rm -rf /, stderr={}",
+        String::from_utf8_lossy(&blocked.stderr)
+    );
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("block-destructive-rm"));
+    let audit_raw = fs::read_to_string(&audit_file).unwrap();
+    assert!(audit_raw.contains("\"source\":\"shield\""));
+    assert!(audit_raw.contains("\"agent\":\"antigravity\""));
+
+    // 3. Allowed command execs through cleanly to the real binary.
+    let test_git = shims_dir.join("git");
+    let _ = fs::remove_file(&test_git);
+    symlink(bin(), &test_git).unwrap();
+    let allowed = Command::new(&test_git)
+        .env("HOME", &dir)
+        .env("AGENT_GATE_POLICY", &policy)
+        .env("AGENT_GATE_AGENT", "codex")
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        allowed.status.success(),
+        "expected allowed git --version to exec cleanly, stderr={}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert!(String::from_utf8_lossy(&allowed.stdout).contains("git version"));
+
+    // 4. `shield disable` removes shims and restores `.zshenv` cleanly.
+    let dis = Command::new(bin())
+        .env("HOME", &dir)
+        .args(["shield", "disable"])
+        .output()
+        .unwrap();
+    assert!(dis.status.success());
+    assert!(!shims_dir.exists());
+    let zshenv_after = fs::read_to_string(dir.join(".zshenv")).unwrap();
+    assert_eq!(zshenv_after, "export KEEP_ME=1\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}

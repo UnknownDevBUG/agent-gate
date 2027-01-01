@@ -126,7 +126,7 @@ pub fn check_self_protect(
     static MUTATE_CMD: OnceLock<Regex> = OnceLock::new();
 
     let disable_re = DISABLE_CMD.get_or_init(|| {
-        Regex::new(r"(?i)\bagent-gate\b[^\n]*\b(unhook|unlock|mode\s+observe)\b")
+        Regex::new(r"(?i)\bagent-gate\b[^\n]*\b(unhook|unlock|mode\s+observe|shield\s+disable)\b")
             .expect("valid self-protect disable regex")
     });
     let mutate_re = MUTATE_CMD.get_or_init(|| {
@@ -150,6 +150,7 @@ pub fn check_self_protect(
         "agent-gate.yaml".to_string(),
         "agent-gate/audit.jsonl".to_string(),
         "agent-gate/shell-wrapper".to_string(),
+        "agent-gate/shims".to_string(),
     ];
     protected.extend(
         crate::connectors::PROTECTED_HOOK_REL_FILES

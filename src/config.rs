@@ -57,6 +57,7 @@ pub enum Format {
     Claude,
     Cursor,
     Gemini,
+    Antigravity,
     Generic,
 }
 

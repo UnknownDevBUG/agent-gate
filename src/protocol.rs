@@ -49,6 +49,7 @@ pub(crate) const FILE_CONTENT_KEYS: &[&str] = &[
     "old_source",
     "replacement",
     "replacementcontent",
+    "target",
     "targetcontent",
     "patch",
     "diff",
@@ -73,6 +74,7 @@ pub fn extract_tool_name(payload: &Value) -> Option<String> {
     for ptr in [
         "/tool_name",
         "/toolName",
+        "/toolCall/name",
         "/tool/name",
         "/function/name",
         "/params/name",
@@ -244,6 +246,12 @@ pub fn resolve_format(format: Format, payload: &Value) -> Format {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
 
+            if payload.get("toolCall").is_some()
+                || payload.get("hookEventName").is_some()
+                || payload.get("conversationId").is_some()
+            {
+                return Format::Antigravity;
+            }
             if event == "BeforeTool" || event == "AfterTool" {
                 return Format::Gemini;
             }
@@ -294,6 +302,7 @@ pub fn detect_agent(payload: &Value, resolved_format: Format) -> String {
         Format::Claude => "claude".to_string(),
         Format::Cursor => "cursor".to_string(),
         Format::Gemini => "gemini".to_string(),
+        Format::Antigravity => "antigravity".to_string(),
         Format::Generic | Format::Auto => {
             if let Some(model) = payload.get("model").and_then(Value::as_str) {
                 let normalized = normalize_model_label(model);
@@ -381,7 +390,11 @@ pub fn claude_post_tool_output(reason: &str) -> String {
 
 /// True when the incoming hook payload represents a post-tool-execution output inspection event.
 pub fn is_post_tool_event(payload: &Value) -> bool {
-    if let Some(event) = payload.get("hook_event_name").and_then(Value::as_str) {
+    if let Some(event) = payload
+        .get("hook_event_name")
+        .or_else(|| payload.get("hookEventName"))
+        .and_then(Value::as_str)
+    {
         let lower = event.to_ascii_lowercase();
         if lower == "posttooluse" || lower == "aftertool" || lower == "post_tool_use" {
             return true;
@@ -446,6 +459,23 @@ pub fn gemini_output(decision: &str, reason: &str) -> String {
     .to_string()
 }
 
+/// Strict protojson camelCase output for Antigravity `PreToolUse` hooks.
+pub fn antigravity_output(decision: &str, reason: &str) -> String {
+    serde_json::json!({
+        "decision": decision,
+        "reason": reason,
+    })
+    .to_string()
+}
+
+/// Strict protojson camelCase output for Antigravity `PostToolUse` hooks.
+pub fn antigravity_post_tool_output(reason: &str) -> String {
+    serde_json::json!({
+        "overwriteResult": format!("[agent-gate] {reason}"),
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +507,40 @@ mod tests {
         .unwrap();
         assert_eq!(resolve_format(Format::Auto, &gemini), Format::Gemini);
         assert!(extract_targets(&gemini, &cfg).contains(&"git push --force".to_string()));
+
+        // Antigravity camelCase protojson payload (`PreToolUse` + `edit_file` isolation)
+        let agy: Value = serde_json::from_str(
+            r#"{"conversationId":"c1","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_format(Format::Auto, &agy), Format::Antigravity);
+        assert_eq!(detect_agent(&agy, Format::Antigravity), "antigravity");
+        assert_eq!(extract_tool_name(&agy).as_deref(), Some("run_command"));
+        assert!(extract_targets(&agy, &cfg).contains(&"rm -rf /".to_string()));
+
+        let agy_edit: Value = serde_json::from_str(
+            r#"{"hookEventName":"PreToolUse","toolCall":{"name":"edit_file","args":{"Path":"README.md","Target":"rm -rf /","Replacement":"safe"}}}"#,
+        )
+        .unwrap();
+        let edit_targets = extract_targets(&agy_edit, &cfg);
+        assert!(edit_targets.contains(&"README.md".to_string()));
+        assert!(!edit_targets.iter().any(|t| t.contains("rm -rf")));
+
+        let agy_post: Value = serde_json::from_str(
+            r#"{"hookEventName":"PostToolUse","toolCall":{"name":"run_command","args":{}}}"#,
+        )
+        .unwrap();
+        assert!(is_post_tool_event(&agy_post));
+
+        let agy_out: Value = serde_json::from_str(&antigravity_output("deny", "blocked")).unwrap();
+        assert_eq!(agy_out["decision"], "deny");
+        assert_eq!(agy_out["reason"], "blocked");
+        let agy_post_out: Value =
+            serde_json::from_str(&antigravity_post_tool_output("injection")).unwrap();
+        assert!(agy_post_out["overwriteResult"]
+            .as_str()
+            .unwrap()
+            .contains("injection"));
 
         // Brand-new unknown 2027 agent payload
         let future_agent: Value = serde_json::from_str(

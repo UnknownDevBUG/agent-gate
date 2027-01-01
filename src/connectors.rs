@@ -8,18 +8,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::config::{Config, CustomConnector, HookStyle};
+use crate::connector_hooks::{
+    has_hook, has_post_hook, hook_binary_exists, install_hook, remove_hook, sync_hook_command,
+    sync_nested_matcher,
+};
 use crate::{audit, lock, mcp_wrap, packs};
 
 /// Single source of truth for agent hook config files protected against tampering
 /// by `self_protect` (`policy.rs`) and OS kernel sandbox (`sandbox.rs`).
-pub(crate) const PROTECTED_HOOK_REL_FILES: [&str; 6] = [
+pub(crate) const PROTECTED_HOOK_REL_FILES: [&str; 8] = [
     ".claude/settings.json",
     ".claude/settings.local.json",
     ".cursor/hooks.json",
     ".gemini/settings.json",
+    ".gemini/config/hooks.json",
+    ".codex/hooks.json",
     ".codeium/windsurf/hooks.json",
     ".windsurf/hooks.json",
 ];
@@ -27,20 +33,37 @@ pub(crate) const PROTECTED_HOOK_REL_FILES: [&str; 6] = [
 pub const DEFAULT_GLOBAL_POLICY: &str = "~/.config/agent-gate.yaml";
 
 #[derive(Debug, Clone)]
-struct ConnectorSpec {
-    id: String,
-    display_name: String,
-    detect_dir: PathBuf,
-    config_path: PathBuf,
-    event: String,
-    post_event: Option<String>,
-    post_matcher: Option<String>,
-    style: HookStyle,
-    matcher: Option<String>,
+pub(crate) struct ConnectorSpec {
+    pub id: String,
+    pub display_name: String,
+    pub detect_dirs: Vec<PathBuf>,
+    pub config_path: PathBuf,
+    pub event: String,
+    pub post_event: Option<String>,
+    pub post_matcher: Option<String>,
+    pub style: HookStyle,
+    pub matcher: Option<String>,
     /// Cursor requires `version: 1` and `failClosed: true`.
-    cursor_schema: bool,
+    pub cursor_schema: bool,
     /// Windsurf supports `name`, `enabled`, `show_output`.
-    windsurf_schema: bool,
+    pub windsurf_schema: bool,
+    /// Antigravity stores named hook blocks at top level (`{"agent-gate":{"PreToolUse":[...]}}`).
+    pub antigravity_schema: bool,
+    /// Optional `AGENT_GATE_AGENT=<id>` prefix so shared-schema agents appear distinctly in audit/TUI.
+    pub agent_env: Option<&'static str>,
+}
+
+impl ConnectorSpec {
+    pub(crate) fn is_detected(&self) -> bool {
+        self.detect_dirs.iter().any(|d| d.exists())
+    }
+
+    pub(crate) fn command_for(&self, base_cmd: &str) -> String {
+        match self.agent_env {
+            Some(name) => format!("AGENT_GATE_AGENT={name} {base_cmd}"),
+            None => base_cmd.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -73,7 +96,7 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
         ConnectorSpec {
             id: "claude".to_string(),
             display_name: "Claude Code".to_string(),
-            detect_dir: home.join(".claude"),
+            detect_dirs: vec![home.join(".claude")],
             config_path: home.join(".claude/settings.json"),
             event: "PreToolUse".to_string(),
             post_event: Some("PostToolUse".to_string()),
@@ -82,11 +105,13 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             matcher: Some("Bash|Read|Write|Edit|WebFetch".to_string()),
             cursor_schema: false,
             windsurf_schema: false,
+            antigravity_schema: false,
+            agent_env: None,
         },
         ConnectorSpec {
             id: "cursor".to_string(),
             display_name: "Cursor".to_string(),
-            detect_dir: home.join(".cursor"),
+            detect_dirs: vec![home.join(".cursor")],
             config_path: home.join(".cursor/hooks.json"),
             event: "beforeShellExecution".to_string(),
             post_event: None,
@@ -95,11 +120,13 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             matcher: None,
             cursor_schema: true,
             windsurf_schema: false,
+            antigravity_schema: false,
+            agent_env: None,
         },
         ConnectorSpec {
             id: "gemini".to_string(),
             display_name: "Gemini CLI".to_string(),
-            detect_dir: home.join(".gemini"),
+            detect_dirs: vec![home.join(".gemini")],
             config_path: home.join(".gemini/settings.json"),
             event: "BeforeTool".to_string(),
             post_event: Some("AfterTool".to_string()),
@@ -108,11 +135,47 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             matcher: Some(".*".to_string()),
             cursor_schema: false,
             windsurf_schema: false,
+            antigravity_schema: false,
+            agent_env: None,
+        },
+        ConnectorSpec {
+            id: "antigravity".to_string(),
+            display_name: "Antigravity".to_string(),
+            detect_dirs: vec![
+                home.join(".gemini/antigravity-cli"),
+                home.join(".gemini/antigravity"),
+                home.join(".gemini/antigravity-ide"),
+            ],
+            config_path: home.join(".gemini/config/hooks.json"),
+            event: "PreToolUse".to_string(),
+            post_event: Some("PostToolUse".to_string()),
+            post_matcher: Some("*".to_string()),
+            style: HookStyle::Nested,
+            matcher: Some("*".to_string()),
+            cursor_schema: false,
+            windsurf_schema: false,
+            antigravity_schema: true,
+            agent_env: None,
+        },
+        ConnectorSpec {
+            id: "codex".to_string(),
+            display_name: "Codex CLI".to_string(),
+            detect_dirs: vec![home.join(".codex")],
+            config_path: home.join(".codex/hooks.json"),
+            event: "PreToolUse".to_string(),
+            post_event: Some("PostToolUse".to_string()),
+            post_matcher: Some(".*".to_string()),
+            style: HookStyle::Nested,
+            matcher: Some(".*".to_string()),
+            cursor_schema: false,
+            windsurf_schema: false,
+            antigravity_schema: false,
+            agent_env: Some("codex"),
         },
         ConnectorSpec {
             id: "windsurf".to_string(),
             display_name: "Windsurf".to_string(),
-            detect_dir: home.join(".codeium/windsurf"),
+            detect_dirs: vec![home.join(".codeium/windsurf")],
             config_path: home.join(".codeium/windsurf/hooks.json"),
             event: "pre_run_command".to_string(),
             post_event: None,
@@ -121,6 +184,8 @@ fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
             matcher: None,
             cursor_schema: false,
             windsurf_schema: true,
+            antigravity_schema: false,
+            agent_env: None,
         },
     ]
 }
@@ -136,7 +201,7 @@ fn all_specs(home: &Path, custom: &[CustomConnector]) -> Vec<ConnectorSpec> {
         specs.push(ConnectorSpec {
             id: c.name.to_ascii_lowercase(),
             display_name: c.name.clone(),
-            detect_dir,
+            detect_dirs: vec![detect_dir],
             config_path: cfg_path,
             event: c.event.clone(),
             post_event: None,
@@ -145,6 +210,8 @@ fn all_specs(home: &Path, custom: &[CustomConnector]) -> Vec<ConnectorSpec> {
             matcher: c.matcher.clone(),
             cursor_schema: false,
             windsurf_schema: false,
+            antigravity_schema: false,
+            agent_env: None,
         });
     }
     specs
@@ -157,6 +224,8 @@ fn filter_specs(specs: Vec<ConnectorSpec>, filter: &str) -> Result<Vec<Connector
     let normalized = match filter.to_ascii_lowercase().as_str() {
         "claudecode" | "claude-code" => "claude".to_string(),
         "gemini-cli" => "gemini".to_string(),
+        "agy" | "antigravity-cli" => "antigravity".to_string(),
+        "codex-cli" => "codex".to_string(),
         other => other.to_string(),
     };
     let matched: Vec<ConnectorSpec> = specs
@@ -165,7 +234,7 @@ fn filter_specs(specs: Vec<ConnectorSpec>, filter: &str) -> Result<Vec<Connector
         .collect();
     if matched.is_empty() {
         bail!(
-            "unknown agent '{filter}' (expected all, claude, cursor, gemini, windsurf, or a custom connector name)"
+            "unknown agent '{filter}' (expected all, claude, cursor, gemini, antigravity, codex, windsurf, or a custom connector name)"
         );
     }
     Ok(matched)
@@ -180,7 +249,7 @@ pub fn audit_connectors(config: Option<&Config>) -> Vec<ConnectorAudit> {
     all_specs(&home, custom)
         .into_iter()
         .map(|spec| {
-            let detected = spec.detect_dir.exists();
+            let detected = spec.is_detected();
             let parsed = if spec.config_path.exists() {
                 read_json_object(&spec.config_path).ok()
             } else {
@@ -223,7 +292,7 @@ pub fn repair_connectors(policy_path: &Path, config: Option<&Config>) -> Vec<Con
     let mut repairs = Vec::new();
 
     for spec in all_specs(&home, custom) {
-        if !spec.detect_dir.exists() {
+        if !spec.is_detected() {
             continue;
         }
         let mut root = match read_json_object(&spec.config_path) {
@@ -237,7 +306,8 @@ pub fn repair_connectors(policy_path: &Path, config: Option<&Config>) -> Vec<Con
                 continue;
             }
         };
-        let changes = upgrade_hook(&spec, &mut root, &cmd);
+        let spec_cmd = spec.command_for(&cmd);
+        let changes = upgrade_hook(&spec, &mut root, &spec_cmd);
         if changes.is_empty() {
             continue;
         }
@@ -285,7 +355,7 @@ fn upgrade_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> Vec<St
     }
 
     if let Some(expected_matcher) = spec.matcher.as_deref() {
-        if sync_nested_matcher(root, &spec.event, expected_matcher) {
+        if sync_nested_matcher(spec, root, &spec.event, expected_matcher) {
             changes.push(format!(
                 "upgraded {} matcher to '{expected_matcher}'",
                 spec.event
@@ -295,166 +365,15 @@ fn upgrade_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> Vec<St
     if let (Some(post_ev), Some(expected_post)) =
         (spec.post_event.as_deref(), spec.post_matcher.as_deref())
     {
-        if sync_nested_matcher(root, post_ev, expected_post) {
+        if sync_nested_matcher(spec, root, post_ev, expected_post) {
             changes.push(format!("upgraded {post_ev} matcher to '{expected_post}'"));
         }
     }
 
-    if !bin_was_ok && sync_hook_command(root, &spec.event, command) {
+    if !bin_was_ok && sync_hook_command(spec, root, &spec.event, command) {
         changes.push("repaired broken agent-gate binary path".to_string());
     }
     changes
-}
-
-fn sync_nested_matcher(root: &mut Value, event: &str, expected: &str) -> bool {
-    let Some(arr) = root
-        .get_mut("hooks")
-        .and_then(|h| h.get_mut(event))
-        .and_then(Value::as_array_mut)
-    else {
-        return false;
-    };
-    let mut changed = false;
-    for item in arr.iter_mut() {
-        if !is_agent_gate_entry(item) {
-            continue;
-        }
-        if let Some(obj) = item.as_object_mut() {
-            if obj.get("matcher").and_then(Value::as_str) != Some(expected) {
-                obj.insert("matcher".to_string(), json!(expected));
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
-fn sync_hook_command(root: &mut Value, event: &str, command: &str) -> bool {
-    let Some(arr) = root
-        .get_mut("hooks")
-        .and_then(|h| h.get_mut(event))
-        .and_then(Value::as_array_mut)
-    else {
-        return false;
-    };
-    let mut changed = false;
-    for item in arr.iter_mut() {
-        if !is_agent_gate_entry(item) {
-            continue;
-        }
-        if let Some(obj) = item.as_object_mut() {
-            if obj.get("command").and_then(Value::as_str).is_some() {
-                if obj.get("command").and_then(Value::as_str) != Some(command) {
-                    obj.insert("command".to_string(), json!(command));
-                    changed = true;
-                }
-                continue;
-            }
-            if let Some(inner) = obj.get_mut("hooks").and_then(Value::as_array_mut) {
-                for h in inner.iter_mut() {
-                    if let Some(hobj) = h.as_object_mut() {
-                        if hobj
-                            .get("command")
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| c.contains("agent-gate") && c != command)
-                        {
-                            hobj.insert("command".to_string(), json!(command));
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    changed
-}
-
-fn has_post_hook(spec: &ConnectorSpec, root: &Value) -> bool {
-    let Some(ev) = spec.post_event.as_deref() else {
-        return false;
-    };
-    root.get("hooks")
-        .and_then(|h| h.get(ev))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(is_agent_gate_entry))
-}
-
-fn hook_binary_exists(spec: &ConnectorSpec, root: &Value) -> bool {
-    let Some(arr) = root
-        .get("hooks")
-        .and_then(|h| h.get(&spec.event))
-        .and_then(Value::as_array)
-    else {
-        return false;
-    };
-    for item in arr {
-        if let Some(cmd) = extract_hook_command(item) {
-            if !cmd.contains("agent-gate") {
-                continue;
-            }
-            let first = first_shell_token(cmd);
-            if first == "agent-gate" {
-                return true;
-            }
-            if !first.is_empty() && Path::new(&first).exists() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Parse the first POSIX-shell-quoted or unquoted token from a hook command string so
-/// binary paths containing spaces (e.g. `'/Users/My Name/.local/bin/agent-gate' hook`)
-/// are resolved accurately.
-fn first_shell_token(cmd: &str) -> String {
-    let mut out = String::new();
-    let mut chars = cmd.trim_start().chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    while let Some(c) = chars.next() {
-        if in_single {
-            if c == '\'' {
-                in_single = false;
-            } else {
-                out.push(c);
-            }
-        } else if in_double {
-            if c == '"' {
-                in_double = false;
-            } else if c == '\\' {
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-            } else {
-                out.push(c);
-            }
-        } else {
-            match c {
-                '\'' => in_single = true,
-                '"' => in_double = true,
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        out.push(next);
-                    }
-                }
-                ch if ch.is_whitespace() => break,
-                ch => out.push(ch),
-            }
-        }
-    }
-    out
-}
-
-fn extract_hook_command(item: &Value) -> Option<&str> {
-    if let Some(s) = item.get("command").and_then(Value::as_str) {
-        return Some(s);
-    }
-    item.get("hooks")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(|h| h.get("command"))
-        .and_then(Value::as_str)
 }
 
 pub fn default_policy_path() -> PathBuf {
@@ -556,16 +475,21 @@ pub fn run_setup(
     let mut hooked_any = false;
 
     for spec in targets {
-        if !spec.detect_dir.exists() && !explicit_single {
+        if !spec.is_detected() && !explicit_single {
+            let first_dir = spec
+                .detect_dirs
+                .first()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
             println!(
-                "  {:<12} skipped (not detected at {})",
+                "  {:<12} skipped (not detected at {first_dir})",
                 spec.display_name,
-                spec.detect_dir.display()
             );
             continue;
         }
         let mut root = read_json_object(&spec.config_path)?;
-        let changed = install_hook(&spec, &mut root, &cmd);
+        let spec_cmd = spec.command_for(&cmd);
+        let changed = install_hook(&spec, &mut root, &spec_cmd);
         if !changed {
             println!(
                 "  {:<12} already hooked ({})",
@@ -599,7 +523,7 @@ pub fn run_setup(
     }
 
     if !hooked_any && !wrap_mcp {
-        println!("no supported hook agents detected (~/.claude, ~/.cursor, ~/.gemini, ~/.codeium/windsurf).");
+        println!("no supported hook agents detected (~/.claude, ~/.cursor, ~/.gemini, ~/.codex, ~/.codeium/windsurf).");
         println!("tip: use `agent-gate setup --mcp` to auto-wrap any MCP client, or `agent-gate run -- <agent>` for any CLI agent.");
     } else if !dry_run {
         println!(
@@ -712,6 +636,7 @@ pub struct LiveConnectorSummary {
     pub connectors: Vec<(String, bool, bool)>, // (display_name, detected, hooked)
     pub mcp_wrapped: usize,
     pub mcp_total: usize,
+    pub shield_shims: usize,
 }
 
 pub fn live_summary(cfg: Option<&Config>) -> LiveConnectorSummary {
@@ -723,7 +648,7 @@ pub fn live_summary(cfg: Option<&Config>) -> LiveConnectorSummary {
         let cwd = std::env::current_dir().ok();
         let custom = cfg.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
         for spec in all_specs(&home, custom) {
-            let detected = spec.detect_dir.exists();
+            let detected = spec.is_detected();
             let hooked = detected
                 && spec.config_path.exists()
                 && read_json_object(&spec.config_path)
@@ -739,10 +664,12 @@ pub fn live_summary(cfg: Option<&Config>) -> LiveConnectorSummary {
         }
     }
 
+    let (_, shield_shims, _) = crate::shield::status_summary();
     LiveConnectorSummary {
         connectors,
         mcp_wrapped,
         mcp_total,
+        shield_shims,
     }
 }
 
@@ -793,7 +720,7 @@ pub fn run_status(policy_path: &Path) -> Result<()> {
     if let Some(ref home) = home {
         let custom = cfg.as_ref().map(|c| c.connectors.as_slice()).unwrap_or(&[]);
         for spec in all_specs(home, custom) {
-            let state = if !spec.detect_dir.exists() {
+            let state = if !spec.is_detected() {
                 "not installed"
             } else if spec.config_path.exists()
                 && read_json_object(&spec.config_path)
@@ -806,6 +733,13 @@ pub fn run_status(policy_path: &Path) -> Result<()> {
             };
             println!("  {:<12} {state}", spec.display_name);
         }
+
+        let (shield_on, shield_count, shield_path) = crate::shield::status_summary();
+        println!(
+            "\nuniversal shield: {} ({shield_count} shims, PATH={})",
+            if shield_on { "enabled" } else { "disabled" },
+            if shield_path { "active" } else { "inactive" }
+        );
 
         let mcp_files = mcp_wrap::discover_configs(home, cwd.as_deref());
         if !mcp_files.is_empty() {
@@ -914,108 +848,10 @@ fn backup_and_write_json(path: &Path, root: &Value) -> Result<()> {
     Ok(())
 }
 
-fn is_agent_gate_entry(val: &Value) -> bool {
-    val.to_string().contains("agent-gate")
-}
-
-fn has_hook(spec: &ConnectorSpec, root: &Value) -> bool {
-    root.get("hooks")
-        .and_then(|h| h.get(&spec.event))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(is_agent_gate_entry))
-}
-
-fn install_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> bool {
-    let need_pre = !has_hook(spec, root);
-    let need_post = spec.post_event.is_some() && !has_post_hook(spec, root);
-    if !need_pre && !need_post {
-        return false;
-    }
-    let Some(obj) = root.as_object_mut() else {
-        return false;
-    };
-    if spec.cursor_schema && !obj.contains_key("version") {
-        obj.insert("version".to_string(), json!(1));
-    }
-    let hooks = obj
-        .entry("hooks")
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !hooks.is_object() {
-        *hooks = Value::Object(Map::new());
-    }
-    let hooks_map = hooks.as_object_mut().expect("hooks is object");
-
-    if need_pre {
-        let entry = if spec.cursor_schema {
-            json!({
-                "command": command,
-                "timeout": 60,
-                "failClosed": true
-            })
-        } else if spec.windsurf_schema {
-            json!({
-                "name": "agent-gate",
-                "command": command,
-                "enabled": true,
-                "show_output": true
-            })
-        } else {
-            match spec.style {
-                HookStyle::Flat => json!({ "command": command }),
-                HookStyle::Nested => json!({
-                    "matcher": spec.matcher.as_deref().unwrap_or(".*"),
-                    "hooks": [{ "type": "command", "command": command }]
-                }),
-            }
-        };
-
-        let list = hooks_map
-            .entry(spec.event.clone())
-            .or_insert_with(|| Value::Array(Vec::new()));
-        if !list.is_array() {
-            *list = Value::Array(Vec::new());
-        }
-        list.as_array_mut().expect("array").push(entry);
-    }
-
-    if need_post {
-        if let Some(post_ev) = spec.post_event.as_ref() {
-            let post_entry = json!({
-                "matcher": spec.post_matcher.as_deref().unwrap_or(".*"),
-                "hooks": [{ "type": "command", "command": command }]
-            });
-            let list = hooks_map
-                .entry(post_ev.clone())
-                .or_insert_with(|| Value::Array(Vec::new()));
-            if !list.is_array() {
-                *list = Value::Array(Vec::new());
-            }
-            list.as_array_mut().expect("array").push(post_entry);
-        }
-    }
-    true
-}
-
-fn remove_hook(spec: &ConnectorSpec, root: &mut Value) -> bool {
-    let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
-        return false;
-    };
-    let mut changed = false;
-    for ev in std::iter::once(spec.event.as_str()).chain(spec.post_event.as_deref()) {
-        if let Some(arr) = hooks.get_mut(ev).and_then(Value::as_array_mut) {
-            let before = arr.len();
-            arr.retain(|item| !is_agent_gate_entry(item));
-            if arr.len() != before {
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connector_hooks::first_executable_token;
 
     #[test]
     fn install_and_remove_hooks_work_for_all_builtin_and_custom_connectors() {
@@ -1029,25 +865,29 @@ mod tests {
         }];
         for spec in all_specs(home, &custom) {
             let mut root = json!({ "customSetting": true });
+            let cmd = spec.command_for("agent-gate --policy p.yaml hook");
             assert!(!has_hook(&spec, &root));
-            assert!(install_hook(
-                &spec,
-                &mut root,
-                "agent-gate --policy p.yaml hook"
-            ));
+            assert!(install_hook(&spec, &mut root, &cmd));
             assert!(has_hook(&spec, &root));
+            assert!(hook_binary_exists(&spec, &root));
             if spec.cursor_schema {
                 assert_eq!(root["hooks"]["beforeShellExecution"][0]["failClosed"], true);
             }
             if spec.windsurf_schema {
                 assert_eq!(root["hooks"]["pre_run_command"][0]["enabled"], true);
             }
+            if spec.antigravity_schema {
+                assert_eq!(root["agent-gate"]["PreToolUse"][0]["matcher"], "*");
+                assert_eq!(root["agent-gate"]["PostToolUse"][0]["matcher"], "*");
+            }
+            if spec.id == "codex" {
+                assert!(root["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("AGENT_GATE_AGENT=codex "));
+            }
             // Idempotent
-            assert!(!install_hook(
-                &spec,
-                &mut root,
-                "agent-gate --policy p.yaml hook"
-            ));
+            assert!(!install_hook(&spec, &mut root, &cmd));
             assert!(remove_hook(&spec, &mut root));
             assert!(!has_hook(&spec, &root));
             assert_eq!(root["customSetting"], true);
@@ -1066,17 +906,21 @@ mod tests {
     #[test]
     fn first_shell_token_handles_quoted_paths_with_spaces() {
         assert_eq!(
-            first_shell_token("'/Users/My Name/.local/bin/agent-gate' --policy p.yaml hook"),
+            first_executable_token("'/Users/My Name/.local/bin/agent-gate' --policy p.yaml hook"),
             "/Users/My Name/.local/bin/agent-gate"
         );
         assert_eq!(
-            first_shell_token("\"/Users/My Name/bin/agent-gate\" hook"),
+            first_executable_token("\"/Users/My Name/bin/agent-gate\" hook"),
             "/Users/My Name/bin/agent-gate"
         );
         assert_eq!(
-            first_shell_token("'/Users/O'\\''Brien/agent-gate' hook"),
+            first_executable_token("'/Users/O'\\''Brien/agent-gate' hook"),
             "/Users/O'Brien/agent-gate"
         );
-        assert_eq!(first_shell_token("agent-gate hook"), "agent-gate");
+        assert_eq!(
+            first_executable_token("AGENT_GATE_AGENT=codex agent-gate --policy p.yaml hook"),
+            "agent-gate"
+        );
+        assert_eq!(first_executable_token("agent-gate hook"), "agent-gate");
     }
 }

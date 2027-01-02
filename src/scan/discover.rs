@@ -432,31 +432,6 @@ pub(super) fn inspect_vscode_tasks(path: &Path, findings: &mut Vec<Finding>) {
     }
 }
 
-pub(super) fn inspect_package_json(path: &Path, findings: &mut Vec<Finding>) {
-    let Ok(text) = fs::read_to_string(path) else {
-        return;
-    };
-    let Ok(root) = serde_json::from_str::<Value>(&text) else {
-        return;
-    };
-    let Some(scripts) = root.get("scripts").and_then(Value::as_object) else {
-        return;
-    };
-    for hook_name in ["preinstall", "postinstall", "prepare"] {
-        if scripts.contains_key(hook_name) {
-            findings.push(Finding {
-                file: path.to_path_buf(),
-                line: 1,
-                severity: Severity::Medium,
-                rule: "repo-npm-lifecycle-script".to_string(),
-                message: format!(
-                    "package.json defines '{hook_name}' script (executes during npm/pnpm install)"
-                ),
-            });
-        }
-    }
-}
-
 pub(super) fn inspect_repo_policy(path: &Path, findings: &mut Vec<Finding>) {
     let Ok(text) = fs::read_to_string(path) else {
         return;

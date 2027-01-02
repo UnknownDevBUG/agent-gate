@@ -328,7 +328,17 @@ def main() -> int:
         readme_txt = readme_p.read_text(encoding="utf-8")
         m_cfg = re.search(r"## Configuration(.*?)(?=\n## |\Z)", readme_txt, re.S)
         cfg_block = m_cfg.group(1) if m_cfg else ""
-        for key in ("autonomy:", "approval:", "shield:", "taint:", "broker:", "sandbox:", "traffic:", "audit:"):
+        for key in (
+            "autonomy:",
+            "approval:",
+            "shield:",
+            "supply_chain:",
+            "taint:",
+            "broker:",
+            "sandbox:",
+            "traffic:",
+            "audit:",
+        ):
             if key not in cfg_block:
                 errors.append(f"README.md ## Configuration missing top-level policy key `{key}`")
 

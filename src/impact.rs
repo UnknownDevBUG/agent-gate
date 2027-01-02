@@ -165,6 +165,12 @@ pub fn classify_rule(rule: &str, reason: Option<&str>) -> RuleImpact {
             "Detected mid-session MCP tool schema mutation (rug pull) or unapproved drift from `agent-gate.lock` before malicious tool instructions executed.",
             "Inspect the MCP server diff, pin server versions, and re-run `agent-gate lockfile update` only after reviewing the change.",
         ),
+        "pkg-malware" | "pkg-critical-cve" | "pkg-not-found" => RuleImpact::new(
+            ImpactSeverity::Critical,
+            "ASI04",
+            "Blocked installation of a known-malicious, critically vulnerable, or non-existent (slopsquatted) software package before execution.",
+            "Verify the exact package name and advisory with `agent-gate check-pkg` before installing.",
+        ),
         "block-destructive-rm" | "block-find-xargs-delete" => RuleImpact::new(
             ImpactSeverity::Critical,
             "ASI02",
@@ -253,7 +259,18 @@ fn classify_secondary_rule(rule: &str, ctx: &str) -> RuleImpact {
             "Gated full process environment dump that could leak API keys and tokens to model context.",
             "Avoid exporting unnecessary secrets into agent shells.",
         ),
-        "ask-remote-fetch" | "ask-all-network" | "ask-global-install" | "ask-package-managers" => {
+        "pkg-typosquat" | "pkg-too-new" | "pkg-direct-url" | "pkg-advisory"
+        | "pkg-verify-unavailable" => RuleImpact::new(
+            ImpactSeverity::High,
+            "ASI04",
+            "Intercepted suspected typosquatting, direct URL/VCS dependency, newly published package, or OSV advisory before installation.",
+            "Inspect the package metadata with `agent-gate check-pkg` and prefer pinned registry releases.",
+        ),
+        "ask-remote-fetch"
+        | "ask-all-network"
+        | "ask-global-install"
+        | "ask-package-managers"
+        | "ask-ephemeral-pkg-exec" => {
             RuleImpact::new(
                 ImpactSeverity::Medium,
                 "ASI04",

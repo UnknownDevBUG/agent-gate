@@ -245,6 +245,7 @@ def compute_code_metrics(commands: list[dict]) -> dict:
         "taint",
         "lockfile",
         "mcp_http",
+        "pkg_guard",
     ]
     runtime_layers = sum(
         1

@@ -168,12 +168,28 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and traps
+    /// Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and lifecycle scripts
     ScanRepo {
         /// Repository directory to inspect (default: current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
         /// Print findings as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify a package for typosquatting, direct URLs, OSV.dev malware/CVEs, and registry age
+    CheckPkg {
+        /// Package ecosystem (`npm`, `pypi`, or `cargo`)
+        ecosystem: String,
+        /// Package specifier (e.g. `lodash@4.17.21`, `requests==2.31.0`, `serde`, or URL)
+        package: String,
+        /// Skip live OSV.dev and registry HTTP lookups (offline typosquat and URL checks only)
+        #[arg(long)]
+        offline: bool,
+        /// Minimum registry package age in days before warning (`0` disables age check)
+        #[arg(long, default_value_t = 30)]
+        min_age_days: u32,
+        /// Print verification report as JSON
         #[arg(long)]
         json: bool,
     },
@@ -316,7 +332,7 @@ pub(crate) enum Command {
     Shield {
         /// Action: enable, disable, or status
         action: String,
-        /// Optional comma-separated command list to shim (default: rm,git,curl,wget,ssh,scp,nc,chmod,chown,sudo,sh,bash,zsh,python,python3,node[,osascript])
+        /// Optional comma-separated command list to shim (defaults to shell, network, script, and package-manager tools)
         #[arg(long)]
         cmds: Option<String>,
     },

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2027-01-02
+
+### Added
+
+- **Package Supply-Chain Guard (`agent-gate check-pkg`, `supply_chain:`, `src/pkg_guard/`, `src/scan/deps.rs`, OWASP `ASI04`):**
+  - **Level A (Always-On Offline, `< 0.1 ms`, zero network):** Automatically inspects `npm`/`pnpm`/`yarn`/`bun`/`npx`/`pip`/`uv`/`uvx`/`cargo` install commands in the central evaluation pipeline for typosquatting/AI slopsquatting (Damerau-Levenshtein across top npm, PyPI, and Cargo packages -> `ask` `pkg-typosquat`) and direct URL/git installs (`pkg-direct-url`). Adds `ask-ephemeral-pkg-exec` (`npx -y`, `uvx`, `bunx`) to the `strict` pack and expands `agent-gate shield` default shims to include package managers (`npm`, `npx`, `pnpm`, `yarn`, `pip`, `pip3`, `uv`, `uvx`, `cargo`, `brew`).
+  - **Level B (Opt-in Live Verification):** Adds `agent-gate check-pkg <npm|pypi|cargo> <pkg> [--offline] [--min-age-days N] [--json]` and opt-in `supply_chain.verify: true` to query OSV.dev (`MAL-*` malware and High/Critical CVEs -> `block`) and official registries (non-existent hallucinated packages `404` -> `block`, newly published packages `< 30d` -> `ask`).
+  - **Manifest & Install-Hook Scanning (`src/scan/deps.rs`):** Expands `agent-gate scan-repo` to inspect `package.json` (`preinstall`/`install`/`postinstall`/`prepare` escalating to `High` on shell/network/secret access, plus direct URL/git deps), `setup.py`, `pyproject.toml`, and `build.rs`.
+
 ## [2.2.1] - 2027-01-02
 
 ### Changed

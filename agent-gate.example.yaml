@@ -87,6 +87,17 @@ traffic:
 # shield:
 #   mode: auto
 
+# Package supply-chain guard (OWASP ASI04):
+#   Offline typosquat/slopsquat and direct-URL install checks run automatically (`enabled: true`).
+#   Set `verify: true` for opt-in live OSV.dev malware/CVE + registry age checks during installs.
+# supply_chain:
+#   enabled: true
+#   verify: false
+#   min_age_days: 30
+#   timeout_secs: 4
+#   fail_closed: false
+#   block_direct_urls: false
+
 # Approval for `ask` rules (when no native IDE prompt handles it).
 # `local: auto` shows a native desktop dialog (Allow Once / Allow 15m / Deny)
 # and automatically fails closed in SSH, CI, or headless sessions.

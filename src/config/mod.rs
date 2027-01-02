@@ -29,6 +29,7 @@ pub(super) const KNOWN_TOP_KEYS: &[&str] = &[
     "broker",
     "taint",
     "shield",
+    "supply_chain",
     "rules",
 ];
 
@@ -300,6 +301,62 @@ impl ShieldConfig {
     }
 }
 
+/// Package supply-chain guard settings (`supply_chain:` in `agent-gate.yaml`, OWASP ASI04).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SupplyChainConfig {
+    /// Enable offline typosquat/slopsquat and direct-URL install detection (default: true).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Opt-in live OSV.dev + official registry verification during hook/shell/shield evaluation.
+    #[serde(default)]
+    pub verify: bool,
+    /// Flag newly published packages younger than N days as `ask` during live verify (0 = off).
+    #[serde(default = "default_min_age_days")]
+    pub min_age_days: u32,
+    /// HTTP timeout in seconds for live OSV/registry checks (default: 4s).
+    #[serde(default = "default_verify_timeout_secs")]
+    pub timeout_secs: u64,
+    /// Block instead of asking when live verification fails due to network/timeout errors.
+    #[serde(default)]
+    pub fail_closed: bool,
+    /// Block instead of asking on direct URL/git package installs (`pip install git+https://...`).
+    #[serde(default)]
+    pub block_direct_urls: bool,
+}
+
+fn default_min_age_days() -> u32 {
+    30
+}
+
+fn default_verify_timeout_secs() -> u64 {
+    4
+}
+
+impl Default for SupplyChainConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            verify: false,
+            min_age_days: default_min_age_days(),
+            timeout_secs: default_verify_timeout_secs(),
+            fail_closed: false,
+            block_direct_urls: false,
+        }
+    }
+}
+
+impl SupplyChainConfig {
+    fn is_default(&self) -> bool {
+        self.enabled
+            && !self.verify
+            && self.min_age_days == default_min_age_days()
+            && self.timeout_secs == default_verify_timeout_secs()
+            && !self.fail_closed
+            && !self.block_direct_urls
+    }
+}
+
 /// Loop circuit breaker: stops runaway agents repeating identical commands.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -372,6 +429,8 @@ pub struct Config {
     pub taint: TaintConfig,
     #[serde(default, skip_serializing_if = "ShieldConfig::is_default")]
     pub shield: ShieldConfig,
+    #[serde(default, skip_serializing_if = "SupplyChainConfig::is_default")]
+    pub supply_chain: SupplyChainConfig,
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
@@ -411,6 +470,7 @@ impl Default for Config {
             broker: BrokerConfig::default(),
             taint: TaintConfig::default(),
             shield: ShieldConfig::default(),
+            supply_chain: SupplyChainConfig::default(),
             rules: Vec::new(),
         }
     }

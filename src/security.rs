@@ -220,7 +220,14 @@ pub fn evaluate(
     }
 
     // 5. Compiled policy rules (first-match per candidate, most restrictive across candidates).
-    let base_eval = compiled.evaluate_any(&candidates, tool_name);
+    let mut base_eval = compiled.evaluate_any(&candidates, tool_name);
+
+    // 5b. Package supply-chain guard (Level A offline typosquat/URL + opt-in Level B OSV/registry).
+    if let Some(pkg_eval) = crate::pkg_guard::evaluate_command(&config.supply_chain, &candidates) {
+        if pkg_eval.action.rank() > base_eval.action.rank() {
+            base_eval = pkg_eval;
+        }
+    }
 
     // 6. Cross-turn session taint tracking (OWASP ASI01 / ASI02).
     let tainted_eval =
@@ -276,6 +283,9 @@ fn apply_autonomy_dial(
                         | "circuit-breaker"
                         | "session-taint"
                         | "session-taint-trifecta"
+                        | "pkg-malware"
+                        | "pkg-critical-cve"
+                        | "pkg-not-found"
                 )
             );
             if ev.action == Action::Ask && !is_hard_invariant {

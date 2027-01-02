@@ -24,6 +24,7 @@ mod mcp_extract;
 mod mcp_http;
 mod mcp_wrap;
 mod packs;
+mod pkg_guard;
 mod policy;
 mod proctree;
 mod protocol;
@@ -168,6 +169,13 @@ fn dispatch_command(policy_path: &Path, command: Command) -> Result<ExitCode> {
         Command::Scan { path, json } => cli_ops::run_scan(&path, json),
         Command::ScanInstalled { json } => cli_ops::run_scan_installed(json),
         Command::ScanRepo { path, json } => cli_ops::run_scan_repo(&path, json),
+        Command::CheckPkg {
+            ecosystem,
+            package,
+            offline,
+            min_age_days,
+            json,
+        } => pkg_guard::run_cli(&ecosystem, &package, offline, min_age_days, json),
         Command::Logs {
             limit,
             file,

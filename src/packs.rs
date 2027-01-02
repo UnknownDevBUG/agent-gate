@@ -167,6 +167,11 @@ rules:
     action: ask
     reason: installing machine-level packages
 
+  - name: ask-ephemeral-pkg-exec
+    pattern: '(?i)\b(npx\s+(-y|--yes)\b|uvx\b|bunx\b)'
+    action: ask
+    reason: executing remote packages directly without lockfile pinning
+
   - name: ask-write-persistence
     tool: Write
     pattern: '(?i)(^|/)(\.git/hooks/|\.vscode/(tasks|settings)\.json$|\.mcp\.json$|\.cursorrules$|\.clinerules$|\.windsurfrules$|\.cursor/rules/|\.github/copilot-instructions\.md$|CLAUDE\.md$|AGENTS\.md$|GEMINI\.md$|MEMORY\.md$|\.claude/|\.codex/|\.cline/|\.(zshrc|bashrc|bash_profile|zprofile|profile)$)'

@@ -143,6 +143,12 @@ fn merge_configs(parent: Config, child: Config, child_raw: &serde_yaml_ng::Value
         broker: merge_broker(parent.broker, child.broker),
         taint: pick_key(child_raw, "taint", child.taint, parent.taint),
         shield: pick_key(child_raw, "shield", child.shield, parent.shield),
+        supply_chain: pick_key(
+            child_raw,
+            "supply_chain",
+            child.supply_chain,
+            parent.supply_chain,
+        ),
         rules,
     }
 }

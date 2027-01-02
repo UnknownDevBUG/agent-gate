@@ -1,17 +1,17 @@
 {
-  "version": "2.2.1",
-  "minor": "v2.2",
+  "version": "2.3.0",
+  "minor": "v2.3",
   "assets": {
-    "assets/demo.gif": "2.2.1",
-    "assets/tui-monitor.png": "2.2.1",
-    "assets/tui-tokens.png": "2.2.1",
-    "assets/v2.2/tui-monitor-annotated.png": "2.2.1",
-    "assets/v2.2/tui-tokens-annotated.png": "2.2.1",
-    "assets/report-preview.png": "2.2.1",
-    "assets/radar-dark.svg": "2.2.1",
-    "assets/radar-light.svg": "2.2.1",
-    "assets/explainers/how-it-works.jpg": "2.2.1",
-    "assets/explainers/broker-egress.jpg": "2.2.1",
-    "assets/explainers/session-taint.jpg": "2.2.1"
+    "assets/demo.gif": "2.3.0",
+    "assets/tui-monitor.png": "2.3.0",
+    "assets/tui-tokens.png": "2.3.0",
+    "assets/v2.3/tui-monitor-annotated.png": "2.3.0",
+    "assets/v2.3/tui-tokens-annotated.png": "2.3.0",
+    "assets/report-preview.png": "2.3.0",
+    "assets/radar-dark.svg": "2.3.0",
+    "assets/radar-light.svg": "2.3.0",
+    "assets/explainers/how-it-works.jpg": "2.3.0",
+    "assets/explainers/broker-egress.jpg": "2.3.0",
+    "assets/explainers/session-taint.jpg": "2.3.0"
   }
 }

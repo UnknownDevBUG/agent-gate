@@ -57,9 +57,9 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v2.2.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v2.3.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v2.2.1-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v2.3.0-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
@@ -244,7 +244,7 @@ agent-gate tui --tab report   # open directly on [4] Report to preview OWASP imp
 
 #### Guard tab (`[1] Guard`)
 
-![Annotated Live Monitor Guard tab](assets/v2.2/tui-monitor-annotated.png)
+![Annotated Live Monitor Guard tab](assets/v2.3/tui-monitor-annotated.png)
 
 1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
 2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
@@ -253,7 +253,7 @@ agent-gate tui --tab report   # open directly on [4] Report to preview OWASP imp
 
 #### Tokens and background traffic tab (`[2] Tokens & Traffic`)
 
-![Annotated Live Monitor Tokens and Traffic tab](assets/v2.2/tui-tokens-annotated.png)
+![Annotated Live Monitor Tokens and Traffic tab](assets/v2.3/tui-tokens-annotated.png)
 
 1. **Rolling token summary and idle burn alert:** Tracks `1h`, `24h`, and `7d` token totals and highlights background calls (`[BG]`) made while no user activity occurred.
 2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.
@@ -354,14 +354,14 @@ For best-effort decision alerts (`generic`, `slack`, or `discord`), export `AGEN
 
 ## 4. Command and policy reference
 
-### CLI commands (32 subcommands)
+### CLI commands (33 subcommands)
 
 | Group | Command | Purpose |
 | --- | --- | --- |
 | **Setup & Policy** | `setup`, `unhook`, `init`, `mode`, `autonomy`, `allow`, `check`, `eval`, `show-config`, `env` | Discover agents, manage packs (`default`/`strict`/`paranoid`), switch 4-tier Autonomy Dial (`l0`-`l3`), prepend quick-allow rules, validate YAML/regex/shadowing, and dry-run commands |
-| **Enforcement** | `hook`, `mcp-proxy`, `mcp-http-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox`, `shield` | Gate hooks (including cross-turn session taint), wrap stdio & remote HTTP/SSE MCP servers, run vendor-agnostic Universal PATH Shield (`shield`), wrap `$SHELL`, and isolate processes in the OS kernel |
+| **Enforcement** | `hook`, `mcp-proxy`, `mcp-http-proxy`, `mcp-wrap`, `wrap` (`run`), `shell`, `sandbox`, `shield` | Gate hooks (including cross-turn session taint and package install checks), wrap stdio & remote HTTP/SSE MCP servers, run vendor-agnostic Universal PATH Shield (`shield`), wrap `$SHELL`, and isolate processes in the OS kernel |
 | **Hardening & Recovery** | `lock`, `unlock`, `lockfile`, `undo` | OS-level read-only lock (`chflags uchg` / `chmod 0444`), SHA-256 supply-chain lockfile (`agent-gate.lock`), and SHA-256 verified workspace snapshots & rollback (`undo save\|list\|restore`) |
-| **Scanning** | `scan`, `scan-installed`, `scan-repo` | Detect prompt injection, invisible Unicode smuggling, live secrets, and repo pre-trust traps |
+| **Scanning & Packages** | `scan`, `scan-installed`, `scan-repo`, `check-pkg` | Detect prompt injection, invisible Unicode smuggling, live secrets, repo pre-trust/install-hook traps (`package.json`/`setup.py`/`build.rs`), and verify npm/PyPI/Cargo packages against typosquatting, OSV.dev malware/CVEs, and registry age |
 | **Audit & Monitor** | `logs`, `audit-verify`, `doctor`, `report`, `proxy`, `tui`, `status` | Inspect logs, verify SHA-256 chain, run 8-point AIBOM audit, proxy/DLP traffic, and open Live Monitor |
 
 ### AST expansion and argument normalization

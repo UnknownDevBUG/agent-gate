@@ -90,13 +90,24 @@ pub const DEFAULT_SHIMS: &[&str] = &[
     "python",
     "python3",
     "node",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "pip",
+    "pip3",
+    "uv",
+    "uvx",
+    "cargo",
+    "brew",
     "osascript",
 ];
 
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_SHIMS: &[&str] = &[
     "rm", "git", "curl", "wget", "ssh", "scp", "nc", "chmod", "chown", "sudo", "sh", "bash", "zsh",
-    "python", "python3", "node",
+    "python", "python3", "node", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "uv", "uvx", "cargo",
+    "brew",
 ];
 
 /// Standalone AI agent executables/path segments that always trigger shield attribution.

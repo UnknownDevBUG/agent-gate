@@ -40,7 +40,7 @@ cargo test --features ast
 | File | Purpose |
 | --- | --- |
 | `src/main.rs` | Entrypoint, multi-call `argv[0]` shim dispatch, policy resolution, and top-level command dispatch |
-| `src/cli.rs` | `clap` CLI argument and subcommand definitions (`32` subcommands) |
+| `src/cli.rs` | `clap` CLI argument and subcommand definitions (`33` subcommands) |
 | `src/cli_ops.rs` | CLI command handlers (`logs`, `show-config`, `audit-verify`, `scan*`, `proxy`, `sandbox`, `autonomy`, `tui`) |
 | `src/hook.rs` | Provider-agnostic `PreToolUse` / `PostToolUse` hook runner, verdict emitter, and approval audit helper |
 | `src/security.rs` | central fail-closed evaluation pipeline (`self_protect`, `workspace_only`, `ASI06`, `circuit_breaker`, policy, session taint) |
@@ -57,6 +57,10 @@ cargo test --features ast
 | `src/doctor/checks.rs` | Individual doctor checks (policy, pack staleness, mode/self-protect, OS lock, hooks, MCP, skills, audit chain) |
 | `src/mcp_wrap.rs` | universal JSON, Zed JSONC, and Codex TOML MCP discovery and `mcp-wrap` / `--undo` |
 | `src/packs.rs` | built-in policy packs (`default`, `strict`, `paranoid`) |
+| `src/pkg_guard/mod.rs` | Package supply-chain guard (`check-pkg`, Level A offline + opt-in Level B live evaluation, `ASI04`) |
+| `src/pkg_guard/parse.rs` | Shell package-install command extractor and specifier parser (`npm`, `pypi`, `cargo`, direct URLs) |
+| `src/pkg_guard/typosquat.rs` | Offline Damerau-Levenshtein typosquatting and AI slopsquatting detector across npm, PyPI, and crates.io |
+| `src/pkg_guard/registry.rs` | Opt-in live OSV.dev malware/CVE and official registry age/existence verifier with bounded HTTP reads |
 | `src/policy/mod.rs` | `CompiledPolicy`, `rule.tool` filter, `Evaluation`, and rule hygiene linter |
 | `src/policy/guards.rs` | `self_protect`, `ASI06` memory poisoning guard, symlink-safe workspace jail, and circuit breaker |
 | `src/proctree.rs` | zero-spawn native parent process-tree & behavioral AI attribution (macOS `libSystem` / Linux `/proc`) |
@@ -101,6 +105,7 @@ cargo test --features ast
 | `src/audit/prune.rs` | Atomic JSONL log pruning (with `audit-rotate` checkpoint) and O(1) reverse-seek `tail` |
 | `src/audit/redact.rs` | Single-pass `RegexSet` secret redaction before logs, alerts, or terminal output |
 | `src/scan/mod.rs` | single-pass `RegexSet` secret/injection/Unicode scanner (`scan`, `scan-installed`, `scan-repo`, `scan_text`) |
+| `src/scan/deps.rs` | static dependency manifest and build-hook scanner (`package.json`, `setup.py`, `pyproject.toml`, `build.rs`) |
 | `src/scan/discover.rs` | vendor-agnostic structural discovery for dot-dir configs (JSON/JSONC/TOML), skills, hooks, and MCP servers |
 | `src/traffic.rs` | traffic JSONL ledger, local session log reader, `[BG]` idle-burn summaries |
 | `src/tui/mod.rs` | Live Monitor terminal lifecycle (`TerminalGuard`), event loop, and tab key dispatch |

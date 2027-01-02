@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v2.2.1 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v2.3.0 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, Write content isolation (0 false positives), OS kernel egress bridge (`--allow-host`), in-memory Secret Broker (`--broker`), `agent-gate.lock` + SHA-256 audit verification, and formal HTML/OWASP report export.*
@@ -59,6 +59,7 @@ Works with **any CLI agent or local model**. Built-in native hooks cover **Claud
 | **Memory & Skill Guard (`ASI06`, `scan`)** | Blocks prompt injection and invisible Unicode smuggling in `Write`/`Edit` to instruction files, and discovers dot-dir agent configs (`JSON`/`JSONC`/`TOML`) by structure instead of vendor names. |
 | **Session Taint (`ASI01`/`ASI02`)** | Tracks file-locked TTL taint (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id`; escalates sinks to `ask` and blocks the Lethal Trifecta. |
 | **Supply-Chain Lockfile (`lockfile`, `ASI04`)** | Pins SHA-256 hashes of MCP servers, `tools/list` schemas, and skills in `agent-gate.lock`; fails closed in `mcp-proxy` on schema drift. |
+| **Package Install Guard (`check-pkg`, `supply_chain:`, `ASI04`)** | Catches direct URL/git installs and typosquatting/slopsquatting offline across npm, PyPI, and Cargo; opt-in `supply_chain.verify: true` and `agent-gate check-pkg` verify OSV.dev malware/CVEs and registry age (`< 30d` / 404). |
 | **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec`, Linux `bwrap`, or Windows AppContainer + Job Objects; `--allow-host` (macOS) restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
 | **Proxy DLP & Secret Broker (`--broker`, `ASI03`)** | Returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies; replaces child API keys with `AG_TOK_*` dummy tokens injected strictly on bound hosts. |
 | **Autonomy Dial, USD Cost Cap & Undo (`ASI08`/`ASI10`)** | Four autonomy levels (`l0` read-only to `l3` auto-allow `ask`), hard hourly/daily USD proxy caps (`HTTP 429`), and SHA-256 `agent-gate undo` workspace snapshots and rollback. |
@@ -76,9 +77,9 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v2.2.1 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v2.3.0 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v2.2.1 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v2.3.0 Live Monitor: Tokens & Traffic tab" width="100%" />
 </div>
 
 ### Formal Security Audit Reports
@@ -92,7 +93,7 @@ agent-gate report --pdf security-report.pdf
 ```
 
 <div align="center">
-  <img src="./assets/report-preview.png" alt="agent-gate v2.2.1 Formal A4 HTML Security Audit Report" width="90%" />
+  <img src="./assets/report-preview.png" alt="agent-gate v2.3.0 Formal A4 HTML Security Audit Report" width="90%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -106,13 +107,13 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 <!-- BEGIN:BENCH-TABLE -->
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `10.6 ms` | `12.9 ms` | `8.2 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.6 ms` | `11.0 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.7 ms` | `10.9 ms` | `7.8 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
-| `hook` block (Unknown agent `auto_extract`) | `10.7 ms` | `10.9 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `27.2 ms` | `43.6 ms` | `8.6 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `27.5 ms` | `35.4 ms` | `8.3 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `26.7 ms` | `27.4 ms` | `8.1 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
+| `hook` block (Unknown agent `auto_extract`) | `26.2 ms` | `30.3 ms` | `8.2 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.65 MB`** | Single native binary (`v2.2.1`, `173` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.68 MB`** | Single native binary (`v2.3.0`, `179` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -121,7 +122,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/radar-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/radar-light.svg" />
-    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v2.2.1 8-axis performance and security radar" width="100%" />
+    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v2.3.0 8-axis performance and security radar" width="100%" />
   </picture>
 </div>
 
@@ -271,6 +272,14 @@ traffic:                            # optional local proxy & token monitor (`pro
 # shield:                           # Universal PATH Shield mode (`agent-gate shield enable`)
 #   mode: auto                      # auto | non-tty | all
 
+# supply_chain:                     # Package install guard (OWASP ASI04)
+#   enabled: true                   # offline typosquat/slopsquat + direct URL detection (< 0.1 ms)
+#   verify: false                   # opt-in live OSV.dev malware/CVE + registry age check on installs
+#   min_age_days: 30                # warn on brand-new packages published < N days ago
+#   timeout_secs: 4
+#   fail_closed: false
+#   block_direct_urls: false
+
 approval:                           # live TUI (`y`/`t`/`n`), native desktop popup, or Telegram
   local: auto                       # auto (desktop dialog; fails closed in SSH/CI) | off
   timeout_secs: 60
@@ -326,7 +335,8 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `init [--output FILE] [--mode <MODE>] [--pack <PACK>] [--force]` | Write a starter policy file from a built-in pack |
 | `scan <path> [--json]` | Scan files for prompt injection, invisible Unicode smuggling, and secrets |
 | `scan-installed [--json]` | Auto-discover and scan all installed agent skills, hooks, and MCP configs |
-| `scan-repo <path> [--json]` | Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and traps |
+| `scan-repo <path> [--json]` | Scan a repository before opening an AI agent for pre-trust hooks, rogue MCP, and lifecycle scripts |
+| `check-pkg <ecosystem> <package> [--offline] [--min-age-days <MIN-AGE-DAYS>] [--json]` | Verify a package for typosquatting, direct URLs, OSV.dev malware/CVEs, and registry age |
 | `logs [--limit <LIMIT>] [--file FILE] [--action <ACTION>] [--json]` | Show recent audit log entries |
 | `show-config [--json]` | Print the effective policy as YAML (or JSON with --json) |
 | `mcp-proxy -- <CMD>` | Proxy an MCP server over stdio, gate tools/call, and scan tools/list + outputs |
@@ -385,8 +395,8 @@ See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enfo
 
 Planned milestones for `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
-- **`v2.2.1` (Clean-Code Modularization & Zero-Legacy LOC Enforcement, shipped):** Modularized all remaining monolithic source files into domain submodules (`100%` of non-test Rust files `<= 500` LOC and `100%` of production functions `<= 120` LOC) with zero legacy exceptions in CI
-- **`v2.2.0` (Windows Native Kernel Sandbox, shipped):** Native Windows AppContainer + Job Objects sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)) with `PROTECTED_DACL_SECURITY_INFORMATION` sealed secret/policy files, verbatim RAII DACL restoration, zero-capability `--no-net` blocking, and real `windows-latest` CI isolation tests
+- **`v2.3.0` (Package Supply-Chain Guard, shipped):** `agent-gate check-pkg` + `supply_chain:` guard (`ASI04`) catching offline typosquatting/slopsquatting and direct URL/git installs across npm, PyPI, and Cargo, opt-in live OSV.dev malware/CVE and registry age/404 verification, package-manager PATH Shield shims, and `scan-repo` install/build-hook checks (`package.json`, `setup.py`, `pyproject.toml`, `build.rs`)
+- **`v2.2.0` - `v2.2.1` (Windows Native Kernel Sandbox & 100% Modular Codebase, shipped):** Native Windows AppContainer + Job Objects sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)) with sealed DACLs, verbatim RAII restoration, `--no-net` blocking, real `windows-latest` CI isolation tests, and `100%` modular codebase (`<= 500` LOC/file, `<= 120` LOC/fn, zero legacy exceptions)
 - **`v2.1.0` - `v2.1.2` (Safe Autonomy & Zero-Friction Approval, shipped):** Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), copy-on-write `agent-gate undo` snapshots ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), live in-TUI approval (`y`/`t`/`n`), native desktop dialog + 15m lease, one-step human auto-relock, `agent-gate setup --all`, PATH binary-shadow check, and shield self-hook loop fix
 - **`v2.0.1` (Universal Shield, Report TUI & Structural Discovery, shipped):** `agent-gate shield` (multi-call PATH shims + behavioral modes), native Antigravity & Codex hooks, interactive TUI `[4] Report` tab, Structural Discovery scanner (`src/scan/`), `sha2`/`httparse` consolidation, and circuit-breaker / scanner precision fixes
 - **`v2.0.0` (Zero-Trust runtime core, shipped):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))

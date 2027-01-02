@@ -166,10 +166,7 @@ impl AclGuard {
                 &mut size,
             )
         };
-        if ok == 0 {
-            let err = unsafe { GetLastError() };
-            bail!("CreateWellKnownSid(WinBuiltinAnyPackageSid) failed (win32 error {err})");
-        }
+        win32_ok(ok, "CreateWellKnownSid(WinBuiltinAnyPackageSid) failed")?;
         Ok(Self {
             sid,
             any_pkg_sid,
@@ -271,6 +268,21 @@ impl Drop for AclGuard {
     }
 }
 
+pub(super) fn win32_ok(ok: i32, ctx: &str) -> Result<()> {
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        bail!("{ctx} (win32 error {err})");
+    }
+    Ok(())
+}
+
+pub(super) fn win32_status(status: u32, path: &Path, api: &str) -> Result<()> {
+    if status != ERROR_SUCCESS {
+        bail!("{api} failed on {} (win32 error {status})", path.display());
+    }
+    Ok(())
+}
+
 pub(super) fn to_wide_nul<S: AsRef<OsStr>>(s: S) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
 }
@@ -311,12 +323,7 @@ fn capture_dacl(path: &Path) -> Result<SavedDacl> {
             &mut sd,
         )
     };
-    if status != ERROR_SUCCESS {
-        bail!(
-            "GetNamedSecurityInfoW failed on {} (win32 error {status})",
-            path.display()
-        );
-    }
+    win32_status(status, path, "GetNamedSecurityInfoW")?;
     let mut control: u16 = 0;
     let mut revision: u32 = 0;
     let was_protected =
@@ -348,12 +355,7 @@ fn apply_entries_to_dacl(
             &mut new_dacl,
         )
     };
-    if merge_status != ERROR_SUCCESS {
-        bail!(
-            "SetEntriesInAclW failed on {} (win32 error {merge_status})",
-            path.display()
-        );
-    }
+    win32_status(merge_status, path, "SetEntriesInAclW")?;
     let path_w = to_wide_nul(path);
     let set_status = unsafe {
         SetNamedSecurityInfoW(
@@ -369,13 +371,7 @@ fn apply_entries_to_dacl(
     if !new_dacl.is_null() {
         unsafe { LocalFree(new_dacl.cast()) };
     }
-    if set_status != ERROR_SUCCESS {
-        bail!(
-            "SetNamedSecurityInfoW failed on {} (win32 error {set_status})",
-            path.display()
-        );
-    }
-    Ok(())
+    win32_status(set_status, path, "SetNamedSecurityInfoW")
 }
 
 fn resolve_appcontainer_temp_dir(sid: PSID) -> Option<PathBuf> {

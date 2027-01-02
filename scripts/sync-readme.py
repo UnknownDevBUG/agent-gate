@@ -2,7 +2,7 @@
 """Auto-sync README.md tables and 8-axis radar SVGs from code + live benchmarks.
 
 Single Source of Truth:
-  - CLI commands & flags: parsed directly from `enum Command` in `src/main.rs`
+  - CLI commands & flags: parsed directly from `enum Command` in `src/cli.rs`
   - Benchmark numbers & test counts: measured live via `--with-bench` and stored in `scripts/metrics.json`
   - OWASP & modular hygiene metrics: computed directly from `src/impact.rs` and `src/**/*.rs`
   - Radar SVGs (`assets/radar-dark.svg`, `assets/radar-light.svg`): generated deterministically
@@ -59,11 +59,11 @@ def to_kebab(name: str) -> str:
 
 
 def parse_cli_commands() -> list[dict]:
-    """Parse all variants, docstrings, aliases, and clap flags from `enum Command` in src/main.rs."""
-    text = (ROOT / "src/main.rs").read_text(encoding="utf-8")
+    """Parse all variants, docstrings, aliases, and clap flags from `enum Command` in src/cli.rs."""
+    text = (ROOT / "src/cli.rs").read_text(encoding="utf-8")
     m = re.search(r"enum Command \{(.*?)\n\}", text, re.S)
     if not m:
-        sys.exit("ERROR: cannot find `enum Command` in src/main.rs")
+        sys.exit("ERROR: cannot find `enum Command` in src/cli.rs")
     body = m.group(1)
 
     commands: list[dict] = []
@@ -232,21 +232,25 @@ def compute_code_metrics(commands: list[dict]) -> dict:
             under_500 += 1
     modular_pct = round((under_500 / max(1, len(prod_files))) * 100)
 
-    # Count distinct runtime defense layers present in src/.
-    layer_checks = [
-        src_root / "policy.rs",
-        src_root / "ast.rs",
-        src_root / "mcp.rs",
-        src_root / "sandbox/mod.rs",
-        src_root / "proxy/mod.rs",
-        src_root / "egress.rs",
-        src_root / "broker.rs",
-        src_root / "report_html.rs",
-        src_root / "taint.rs",
-        src_root / "lockfile/mod.rs",
-        src_root / "mcp_http/mod.rs",
+    # Count distinct runtime defense layers present in src/ (flat file or module directory).
+    layer_names = [
+        "policy",
+        "ast",
+        "mcp",
+        "sandbox",
+        "proxy",
+        "egress",
+        "broker",
+        "report_html",
+        "taint",
+        "lockfile",
+        "mcp_http",
     ]
-    runtime_layers = sum(1 for p in layer_checks if p.exists())
+    runtime_layers = sum(
+        1
+        for name in layer_names
+        if (src_root / f"{name}.rs").exists() or (src_root / name / "mod.rs").exists()
+    )
 
     impact_txt = (src_root / "impact.rs").read_text(encoding="utf-8")
     mapped_asi = len(set(re.findall(r'"(ASI\d{2})"', impact_txt)))
@@ -452,7 +456,7 @@ def main() -> int:
     if args.check:
         drifts: list[str] = []
         if readme_old != readme_new:
-            drifts.append("README.md generated CLI/Benchmark table drifted from src/main.rs or scripts/metrics.json")
+            drifts.append("README.md generated CLI/Benchmark table drifted from src/cli.rs or scripts/metrics.json")
         if not dark_path.exists() or dark_path.read_text(encoding="utf-8") != dark_svg:
             drifts.append("assets/radar-dark.svg drifted from measured metrics")
         if not light_path.exists() or light_path.read_text(encoding="utf-8") != light_svg:

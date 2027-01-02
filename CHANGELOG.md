@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2027-01-02
+
+### Changed
+
+- **ADLC Clean-Code Refactor & Zero-Legacy LOC Enforcement (`src/cli.rs`, `src/hook.rs`, `src/tui/`, `src/ast/`, `src/config/`, `src/policy/`, `src/audit/`, `src/connectors/`, `src/doctor/`, `src/report/`, `src/mcp/`, `src/sandbox/`, `scripts/version-check.py`):**
+  - Eliminated all `11` legacy file exceptions and all `10` legacy function exceptions across the entire codebase: `100%` of non-test Rust source files are now `<= 500` LOC and `100%` of production functions are `<= 120` LOC.
+  - Split `main.rs`, `tui.rs`+`tui_views.rs`, `ast.rs`, `config.rs`, `policy.rs`, `audit.rs`, `connectors.rs`, `doctor.rs`, `report.rs`, and `mcp.rs` into domain submodules; collapsed repeated launcher flag loops (`ast::unwrap_prefixes`), config merge branches (`config::merge_configs`), and Win32 error checks (`win32_ok`/`win32_status`); split `impact::classify_rule`, `mcp_http::handle_connection`, and `sandbox/macos::build_profile`.
+  - Removed `legacy_ceilings` and `legacy_fn_ceilings` from `scripts/version-check.py` so every file (`<= 500` LOC) and function (`<= 120` LOC) is enforced uniformly with zero exceptions in CI.
+
 ## [2.2.0] - 2027-01-02
 
 ### Added

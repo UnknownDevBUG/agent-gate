@@ -205,6 +205,12 @@ pub fn classify_rule(rule: &str, reason: Option<&str>) -> RuleImpact {
                 "Restrict egress with `sandbox --allow-host`, `sandbox --no-net`, or `traffic.allowed_hosts`.",
             )
         }
+        _ => classify_secondary_rule(&r, &ctx),
+    }
+}
+
+fn classify_secondary_rule(rule: &str, ctx: &str) -> RuleImpact {
+    match rule {
         "workspace-jail" => RuleImpact::new(
             ImpactSeverity::High,
             "ASI07",
@@ -255,7 +261,7 @@ pub fn classify_rule(rule: &str, reason: Option<&str>) -> RuleImpact {
                 "Approve only trusted hosts and pin dependencies in lockfiles.",
             )
         }
-        _ => classify_fallback(&r, &ctx),
+        _ => classify_fallback(rule, ctx),
     }
 }
 

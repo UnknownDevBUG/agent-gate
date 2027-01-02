@@ -140,6 +140,25 @@ pub(super) fn build_profile(
         "(deny file-read* (regex #\"^{cwd_re}/(.*/)?(id_(rsa|ed25519|ecdsa|dsa)|credentials\\.json|\\.npmrc|\\.pypirc|.*\\.(key|p12|pfx))$\"))"
     ));
 
+    append_write_rules(
+        &mut lines,
+        cwd_real,
+        &home_real,
+        &policy_real,
+        extra_allow_write,
+    );
+    append_network_rules(&mut lines, net_mode);
+    lines.join("\n") + "\n"
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn append_write_rules(
+    lines: &mut Vec<String>,
+    cwd_real: PathBuf,
+    home_real: &Path,
+    policy_real: &Path,
+    extra_allow_write: &[PathBuf],
+) {
     lines.push(
         ";; Restrict filesystem writes to workspace, temp, and agent runtime state.".to_string(),
     );
@@ -181,7 +200,7 @@ pub(super) fn build_profile(
     );
     lines.push(format!(
         "(deny file-write* (literal \"{}\"))",
-        sbpl_escape(&policy_real)
+        sbpl_escape(policy_real)
     ));
     let shell_wrapper = home_real.join(".local/share/agent-gate/shell-wrapper");
     lines.push(format!(
@@ -195,7 +214,10 @@ pub(super) fn build_profile(
             sbpl_escape(&p)
         ));
     }
+}
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn append_network_rules(lines: &mut Vec<String>, net_mode: NetworkMode) {
     match net_mode {
         NetworkMode::Unrestricted => {}
         NetworkMode::NoNet => {
@@ -224,8 +246,6 @@ pub(super) fn build_profile(
             }
         }
     }
-
-    lines.join("\n") + "\n"
 }
 
 #[cfg(target_os = "macos")]

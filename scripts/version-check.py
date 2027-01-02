@@ -133,9 +133,9 @@ def main() -> int:
                 errors.append(f"{rel} does not reference current release v{ver}")
 
     # Mechanical truth checks: code reality vs documentation counts & LOC budget.
-    main_rs = ROOT / "src/main.rs"
-    if main_rs.exists():
-        m = re.search(r"enum Command \{(.*?)\n\}", main_rs.read_text(encoding="utf-8"), re.S)
+    cli_rs = ROOT / "src/cli.rs"
+    if cli_rs.exists():
+        m = re.search(r"enum Command \{(.*?)\n\}", cli_rs.read_text(encoding="utf-8"), re.S)
         if m:
             variants = re.findall(
                 r"^\s{4}(?:#\[[^\n]+\]\n\s{4})*([A-Z][A-Za-z0-9]+)\b", m.group(1), re.M
@@ -147,22 +147,22 @@ def main() -> int:
                     txt = p.read_text(encoding="utf-8")
                     if f"{cmd_count} subcommands" not in txt and f"{cmd_count} คำสั่ง" not in txt:
                         errors.append(
-                            f"{rel} CLI subcommand count drifted from src/main.rs ({cmd_count})"
+                            f"{rel} CLI subcommand count drifted from src/cli.rs ({cmd_count})"
                         )
-            # Verify README.md documents every CLI subcommand and every `#[arg(long ...)]` flag dynamically from src/main.rs.
+            # Verify README.md documents every CLI subcommand and every `#[arg(long ...)]` flag dynamically from src/cli.rs.
             if readme.exists():
                 readme_txt = readme.read_text(encoding="utf-8")
                 for variant in variants:
                     kebab = re.sub(r"(?<!^)([A-Z])", r"-\1", variant).lower()
                     if f"`{kebab}" not in readme_txt:
                         errors.append(
-                            f"README.md missing CLI subcommand `{kebab}` defined in src/main.rs"
+                            f"README.md missing CLI subcommand `{kebab}` defined in src/cli.rs"
                         )
-                # Dynamically extract every `--long` flag defined on Command variants in src/main.rs.
+                # Dynamically extract every `--long` flag defined on Command variants in src/cli.rs.
                 cmd_body = m.group(1)
                 discovered_flags: set[str] = set()
                 for fm in re.finditer(
-                    r"#\[arg\(([^]]*)\)\]\s*\n\s*([a-z_][a-z0-9_]*)\s*:", cmd_body
+                    r"#\[arg\(([^]]*)\)\]\s*\n\s*(?:pub\s+)?([a-z_][a-z0-9_]*)\s*:", cmd_body
                 ):
                     attrs, field = fm.group(1), fm.group(2)
                     if "long" not in attrs:
@@ -173,7 +173,7 @@ def main() -> int:
                 for flag in sorted(discovered_flags):
                     if flag not in readme_txt:
                         errors.append(
-                            f"README.md missing CLI flag `{flag}` defined in src/main.rs (run `python3 scripts/sync-readme.py`)"
+                            f"README.md missing CLI flag `{flag}` defined in src/cli.rs (run `python3 scripts/sync-readme.py`)"
                         )
 
     err_doc = ROOT / "docs/reference/error-codes.md"
@@ -188,20 +188,8 @@ def main() -> int:
                     f"docs/README.md error catalog range drifted (expected {expected_range})"
                 )
 
-    # File-size budget guard (STD-ARCHITECTURE: new modules <= 500 non-test LOC; legacy files frozen at ceiling).
-    legacy_ceilings = {
-        "ast.rs": 940,
-        "audit.rs": 710,
-        "config.rs": 900,
-        "connectors.rs": 1030,
-        "doctor.rs": 640,
-        "main.rs": 1160,
-        "mcp.rs": 800,
-        "policy.rs": 620,
-        "report.rs": 720,
-        "tui.rs": 1220,
-        "tui_views.rs": 600,
-    }
+    # File-size budget guard (STD-ARCHITECTURE / STD-SDLC): ZERO legacy exceptions.
+    # Every non-test Rust source file must stay <= 500 LOC.
     src_root = ROOT / "src"
     for src_file in sorted(src_root.rglob("*.rs")):
         rel = src_file.relative_to(src_root).as_posix()
@@ -210,10 +198,9 @@ def main() -> int:
         text = src_file.read_text(encoding="utf-8")
         prod = re.split(r"\n#\[cfg\(test\)\]\s*\nmod\s+", text, maxsplit=1)[0]
         loc = len(prod.splitlines())
-        ceiling = legacy_ceilings.get(rel, 500)
-        if loc > ceiling:
+        if loc > 500:
             errors.append(
-                f"src/{rel} exceeds non-test LOC budget ({loc} > {ceiling}); split into a submodule"
+                f"src/{rel} exceeds non-test LOC budget ({loc} > 500); split into a submodule"
             )
 
     # Verify CONTRIBUTING.md Layout table stays in sync with real src/**/*.rs modules (no missing or deleted files).
@@ -253,16 +240,24 @@ def main() -> int:
     for dup in skip_dirs_files:
         errors.append(f"{dup} duplicates const SKIP_DIRS (import crate::catalog::SKIP_DIRS)")
 
-    tui_rs = src_root / "tui.rs"
-    if tui_rs.exists():
-        m_load = re.search(r"pub fn load\([^)]*\) -> Vec<Entry> \{(.*?)\n\}", tui_rs.read_text(encoding="utf-8"), re.S)
+    tui_state_rs = src_root / "tui/state.rs"
+    if tui_state_rs.exists():
+        m_load = re.search(
+            r"pub fn load\([^)]*\) -> Vec<Entry> \{(.*?)\n\}",
+            tui_state_rs.read_text(encoding="utf-8"),
+            re.S,
+        )
         if m_load and "read_to_string" in m_load.group(1):
-            errors.append("src/tui.rs::load uses fs::read_to_string (must stream via BufReader)")
-    audit_rs = src_root / "audit.rs"
-    if audit_rs.exists():
-        m_vc = re.search(r"pub fn verify_chain\([^)]*\) -> Result<ChainVerifyReport> \{(.*?)\n\}", audit_rs.read_text(encoding="utf-8"), re.S)
+            errors.append("src/tui/state.rs::load uses fs::read_to_string (must stream via BufReader)")
+    audit_mod_rs = src_root / "audit/mod.rs"
+    if audit_mod_rs.exists():
+        m_vc = re.search(
+            r"pub fn verify_chain\([^)]*\) -> Result<ChainVerifyReport> \{(.*?)\n\}",
+            audit_mod_rs.read_text(encoding="utf-8"),
+            re.S,
+        )
         if m_vc and "read_to_string" in m_vc.group(1):
-            errors.append("src/audit.rs::verify_chain uses fs::read_to_string (must stream via BufReader)")
+            errors.append("src/audit/mod.rs::verify_chain uses fs::read_to_string (must stream via BufReader)")
 
     # 5. No-AI-Slop public docs guard (STD-DOCS-STYLE): zero banned buzzwords, zero prose em-dashes, no >6 bold-colon bullet walls.
     banned_slop_re = re.compile(
@@ -291,19 +286,7 @@ def main() -> int:
                 bold_bullet_run = 0
 
     # 6. Zero em-dashes in production Rust source (STD-ARCHITECTURE).
-    # 7. Function-length ceiling (new/refactored fns <= 120 LOC; remaining legacy fns frozen at ceiling).
-    legacy_fn_ceilings = {
-        "ast.rs::unwrap_prefixes": 145,
-        "config.rs::merge_configs": 130,
-        "impact.rs::classify_rule": 135,
-        "main.rs::run": 225,
-        "main.rs::run_hook": 185,
-        "mcp.rs::run": 170,
-        "mcp_http/mod.rs::handle_connection": 135,
-        "sandbox/macos.rs::build_profile": 150,
-        "tui.rs::event_loop": 135,
-        "tui_views.rs::draw_settings_tab": 175,
-    }
+    # 7. Function-length ceiling (STD-ARCHITECTURE / STD-SDLC): ZERO legacy exceptions; every fn <= 120 LOC.
     for src_file in sorted(src_root.rglob("*.rs")):
         rel = src_file.relative_to(src_root).as_posix()
         if src_file.name == "tests.rs":
@@ -321,11 +304,9 @@ def main() -> int:
             depth += line.count("{") - line.count("}")
             if fn_start and depth <= 0 and "{" in "".join(prod_lines[fn_start - 1 : idx]):
                 fn_len = idx - fn_start + 1
-                key = f"{rel}::{fn_name}"
-                fn_cap = legacy_fn_ceilings.get(key, 120)
-                if fn_len > fn_cap:
+                if fn_len > 120:
                     errors.append(
-                        f"src/{rel}:{fn_start} fn {fn_name}() exceeds LOC budget ({fn_len} > {fn_cap}); split into helpers"
+                        f"src/{rel}:{fn_start} fn {fn_name}() exceeds LOC budget ({fn_len} > 120); split into helpers"
                     )
                 fn_start = None
                 depth = 0

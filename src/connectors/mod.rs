@@ -1,244 +1,28 @@
 //! Data-driven, extensible connector automation (`setup`, `unhook`, `mode`, `status`, `env`).
-//!
-//! Ships built-in specs for Claude Code, Cursor (`failClosed: true`), Gemini CLI, and
-//! Windsurf, loads user-defined `connectors:` from `agent-gate.yaml` (so future agents
-//! need zero Rust changes), and integrates universal MCP auto-wrapping (`mcp_wrap`).
+
+mod specs;
+mod status;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::config::{Config, CustomConnector, HookStyle};
+use crate::config::Config;
 use crate::connector_hooks::{
     has_hook, has_post_hook, hook_binary_exists, install_hook, remove_hook, sync_hook_command,
     sync_nested_matcher,
 };
 use crate::{audit, lock, mcp_wrap, packs};
 
-/// Single source of truth for agent hook config files protected against tampering
-/// by `self_protect` (`policy.rs`) and OS kernel sandbox (`sandbox.rs`).
-pub(crate) const PROTECTED_HOOK_REL_FILES: [&str; 8] = [
-    ".claude/settings.json",
-    ".claude/settings.local.json",
-    ".cursor/hooks.json",
-    ".gemini/settings.json",
-    ".gemini/config/hooks.json",
-    ".codex/hooks.json",
-    ".codeium/windsurf/hooks.json",
-    ".windsurf/hooks.json",
-];
-
-pub const DEFAULT_GLOBAL_POLICY: &str = "~/.config/agent-gate.yaml";
-
-#[derive(Debug, Clone)]
-pub(crate) struct ConnectorSpec {
-    pub id: String,
-    pub display_name: String,
-    pub detect_dirs: Vec<PathBuf>,
-    pub config_path: PathBuf,
-    pub event: String,
-    pub post_event: Option<String>,
-    pub post_matcher: Option<String>,
-    pub style: HookStyle,
-    pub matcher: Option<String>,
-    /// Cursor requires `version: 1` and `failClosed: true`.
-    pub cursor_schema: bool,
-    /// Windsurf supports `name`, `enabled`, `show_output`.
-    pub windsurf_schema: bool,
-    /// Antigravity stores named hook blocks at top level (`{"agent-gate":{"PreToolUse":[...]}}`).
-    pub antigravity_schema: bool,
-    /// Optional `AGENT_GATE_AGENT=<id>` prefix so shared-schema agents appear distinctly in audit/TUI.
-    pub agent_env: Option<&'static str>,
-}
-
-impl ConnectorSpec {
-    pub(crate) fn is_detected(&self) -> bool {
-        self.detect_dirs.iter().any(|d| d.exists())
-    }
-
-    pub(crate) fn command_for(&self, base_cmd: &str) -> String {
-        match self.agent_env {
-            Some(name) => format!("AGENT_GATE_AGENT={name} {base_cmd}"),
-            None => base_cmd.to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ConnectorAudit {
-    pub id: String,
-    pub name: String,
-    pub detected: bool,
-    pub hooked: bool,
-    pub post_hooked: bool,
-    pub binary_ok: bool,
-    pub config_path: PathBuf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RepairOutcome {
-    Fixed(String),
-    SkippedLocked,
-    Failed(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct ConnectorRepair {
-    pub name: String,
-    pub config_path: PathBuf,
-    pub outcome: RepairOutcome,
-}
-
-fn builtin_specs(home: &Path) -> Vec<ConnectorSpec> {
-    vec![
-        ConnectorSpec {
-            id: "claude".to_string(),
-            display_name: "Claude Code".to_string(),
-            detect_dirs: vec![home.join(".claude")],
-            config_path: home.join(".claude/settings.json"),
-            event: "PreToolUse".to_string(),
-            post_event: Some("PostToolUse".to_string()),
-            post_matcher: Some("Read|WebFetch|Bash".to_string()),
-            style: HookStyle::Nested,
-            matcher: Some("Bash|Read|Write|Edit|WebFetch".to_string()),
-            cursor_schema: false,
-            windsurf_schema: false,
-            antigravity_schema: false,
-            agent_env: None,
-        },
-        ConnectorSpec {
-            id: "cursor".to_string(),
-            display_name: "Cursor".to_string(),
-            detect_dirs: vec![home.join(".cursor")],
-            config_path: home.join(".cursor/hooks.json"),
-            event: "beforeShellExecution".to_string(),
-            post_event: None,
-            post_matcher: None,
-            style: HookStyle::Flat,
-            matcher: None,
-            cursor_schema: true,
-            windsurf_schema: false,
-            antigravity_schema: false,
-            agent_env: None,
-        },
-        ConnectorSpec {
-            id: "gemini".to_string(),
-            display_name: "Gemini CLI".to_string(),
-            detect_dirs: vec![home.join(".gemini")],
-            config_path: home.join(".gemini/settings.json"),
-            event: "BeforeTool".to_string(),
-            post_event: Some("AfterTool".to_string()),
-            post_matcher: Some(".*".to_string()),
-            style: HookStyle::Nested,
-            matcher: Some(".*".to_string()),
-            cursor_schema: false,
-            windsurf_schema: false,
-            antigravity_schema: false,
-            agent_env: None,
-        },
-        ConnectorSpec {
-            id: "antigravity".to_string(),
-            display_name: "Antigravity".to_string(),
-            detect_dirs: vec![
-                home.join(".gemini/antigravity-cli"),
-                home.join(".gemini/antigravity"),
-                home.join(".gemini/antigravity-ide"),
-            ],
-            config_path: home.join(".gemini/config/hooks.json"),
-            event: "PreToolUse".to_string(),
-            post_event: Some("PostToolUse".to_string()),
-            post_matcher: Some("*".to_string()),
-            style: HookStyle::Nested,
-            matcher: Some("*".to_string()),
-            cursor_schema: false,
-            windsurf_schema: false,
-            antigravity_schema: true,
-            agent_env: None,
-        },
-        ConnectorSpec {
-            id: "codex".to_string(),
-            display_name: "Codex CLI".to_string(),
-            detect_dirs: vec![home.join(".codex")],
-            config_path: home.join(".codex/hooks.json"),
-            event: "PreToolUse".to_string(),
-            post_event: Some("PostToolUse".to_string()),
-            post_matcher: Some(".*".to_string()),
-            style: HookStyle::Nested,
-            matcher: Some(".*".to_string()),
-            cursor_schema: false,
-            windsurf_schema: false,
-            antigravity_schema: false,
-            agent_env: Some("codex"),
-        },
-        ConnectorSpec {
-            id: "windsurf".to_string(),
-            display_name: "Windsurf".to_string(),
-            detect_dirs: vec![home.join(".codeium/windsurf")],
-            config_path: home.join(".codeium/windsurf/hooks.json"),
-            event: "pre_run_command".to_string(),
-            post_event: None,
-            post_matcher: None,
-            style: HookStyle::Flat,
-            matcher: None,
-            cursor_schema: false,
-            windsurf_schema: true,
-            antigravity_schema: false,
-            agent_env: None,
-        },
-    ]
-}
-
-fn all_specs(home: &Path, custom: &[CustomConnector]) -> Vec<ConnectorSpec> {
-    let mut specs = builtin_specs(home);
-    for c in custom {
-        let cfg_path = audit::resolve_path(&c.config_path);
-        let detect_dir = cfg_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| home.to_path_buf());
-        specs.push(ConnectorSpec {
-            id: c.name.to_ascii_lowercase(),
-            display_name: c.name.clone(),
-            detect_dirs: vec![detect_dir],
-            config_path: cfg_path,
-            event: c.event.clone(),
-            post_event: None,
-            post_matcher: None,
-            style: c.style,
-            matcher: c.matcher.clone(),
-            cursor_schema: false,
-            windsurf_schema: false,
-            antigravity_schema: false,
-            agent_env: None,
-        });
-    }
-    specs
-}
-
-fn filter_specs(specs: Vec<ConnectorSpec>, filter: &str) -> Result<Vec<ConnectorSpec>> {
-    if filter.eq_ignore_ascii_case("all") {
-        return Ok(specs);
-    }
-    let normalized = match filter.to_ascii_lowercase().as_str() {
-        "claudecode" | "claude-code" => "claude".to_string(),
-        "gemini-cli" => "gemini".to_string(),
-        "agy" | "antigravity-cli" => "antigravity".to_string(),
-        "codex-cli" => "codex".to_string(),
-        other => other.to_string(),
-    };
-    let matched: Vec<ConnectorSpec> = specs
-        .into_iter()
-        .filter(|s| s.id == normalized || s.display_name.eq_ignore_ascii_case(filter))
-        .collect();
-    if matched.is_empty() {
-        bail!(
-            "unknown agent '{filter}' (expected all, claude, cursor, gemini, antigravity, codex, windsurf, or a custom connector name)"
-        );
-    }
-    Ok(matched)
-}
+use specs::{all_specs, filter_specs, hook_command, shell_escape_path};
+pub use specs::{
+    default_policy_path, hook_config_paths, resolve_bin_for_json, ConnectorAudit, ConnectorRepair,
+    RepairOutcome,
+};
+pub(crate) use specs::{ConnectorSpec, PROTECTED_HOOK_REL_FILES};
+pub use status::{live_summary, run_status, LiveConnectorSummary};
 
 /// Inspect every built-in and custom connector for `agent-gate doctor` and `--bom`.
 pub fn audit_connectors(config: Option<&Config>) -> Vec<ConnectorAudit> {
@@ -374,62 +158,6 @@ fn upgrade_hook(spec: &ConnectorSpec, root: &mut Value, command: &str) -> Vec<St
         changes.push("repaired broken agent-gate binary path".to_string());
     }
     changes
-}
-
-pub fn default_policy_path() -> PathBuf {
-    audit::resolve_path(Path::new(DEFAULT_GLOBAL_POLICY))
-}
-
-/// Return existing hook config paths across built-in and custom connectors (used by `lock --all`).
-pub fn hook_config_paths(config: Option<&Config>) -> Vec<PathBuf> {
-    let Some(home) = audit::home_dir() else {
-        return Vec::new();
-    };
-    let custom = config.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
-    all_specs(&home, custom)
-        .into_iter()
-        .map(|s| s.config_path)
-        .filter(|p| p.exists())
-        .collect()
-}
-
-/// Resolve binary path for JSON `command` fields (no shell quoting needed).
-pub fn resolve_bin_for_json() -> String {
-    if let Some(path_var) = std::env::var_os("PATH") {
-        let exe_name = if cfg!(windows) {
-            "agent-gate.exe"
-        } else {
-            "agent-gate"
-        };
-        for dir in std::env::split_paths(&path_var) {
-            if dir.join(exe_name).is_file() {
-                return "agent-gate".to_string();
-            }
-        }
-    }
-    std::env::current_exe()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "agent-gate".to_string())
-}
-
-fn hook_command(policy_path: &Path) -> String {
-    let bin = resolve_bin_for_json();
-    format!(
-        "{} --policy {} hook",
-        shell_escape_path(Path::new(&bin)),
-        shell_escape_path(policy_path)
-    )
-}
-
-fn shell_escape_path(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    if s.chars()
-        .any(|c| c.is_whitespace() || c == '\'' || c == '"')
-    {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    } else {
-        s.into_owned()
-    }
 }
 
 /// Auto-setup policy file + hooks across detected AI coding agents (+ optional MCP/shield/lock).
@@ -653,194 +381,7 @@ fn replace_mode_line(text: &str, new_mode: &str) -> String {
     joined
 }
 
-/// Lightweight connector + MCP status summary for the htop-style TUI header.
-pub struct LiveConnectorSummary {
-    pub connectors: Vec<(String, bool, bool)>, // (display_name, detected, hooked)
-    pub mcp_wrapped: usize,
-    pub mcp_total: usize,
-    pub shield_shims: usize,
-}
-
-pub fn live_summary(cfg: Option<&Config>) -> LiveConnectorSummary {
-    let mut connectors = Vec::new();
-    let mut mcp_wrapped = 0usize;
-    let mut mcp_total = 0usize;
-
-    if let Some(home) = audit::home_dir() {
-        let cwd = std::env::current_dir().ok();
-        let custom = cfg.map(|c| c.connectors.as_slice()).unwrap_or(&[]);
-        for spec in all_specs(&home, custom) {
-            let detected = spec.is_detected();
-            let hooked = detected
-                && spec.config_path.exists()
-                && read_json_object(&spec.config_path)
-                    .map(|root| has_hook(&spec, &root))
-                    .unwrap_or(false);
-            connectors.push((spec.display_name, detected, hooked));
-        }
-        for path in mcp_wrap::discover_configs(&home, cwd.as_deref()) {
-            if let Some(s) = mcp_wrap::inspect_file(&path) {
-                mcp_wrapped += s.wrapped;
-                mcp_total += s.total_stdio;
-            }
-        }
-    }
-
-    let (_, shield_shims, _) = crate::shield::status_summary();
-    LiveConnectorSummary {
-        connectors,
-        mcp_wrapped,
-        mcp_total,
-        shield_shims,
-    }
-}
-
-/// Print an operational status overview of policy, connectors, MCP configs, channels, and audit.
-pub fn run_status(policy_path: &Path) -> Result<()> {
-    let home = audit::home_dir();
-    let cwd = std::env::current_dir().ok();
-    let resolved = audit::resolve_path(policy_path);
-    println!("agent-gate status\n");
-
-    let cfg = match crate::load_config(&resolved) {
-        Ok(cfg) => {
-            println!("policy:       {}", resolved.display());
-            println!("mode:         {}", cfg.mode.as_str());
-            println!(
-                "self_protect: {}",
-                if cfg.self_protect { "on" } else { "off" }
-            );
-            println!(
-                "auto_extract: {}",
-                if cfg.auto_extract { "on" } else { "off" }
-            );
-            println!(
-                "ast_feature:  {}",
-                if cfg!(feature = "ast") { "on" } else { "off" }
-            );
-            println!("rules:        {}", cfg.rules.len());
-            Some(cfg)
-        }
-        Err(_) => {
-            println!(
-                "policy:       {} (not found: run `agent-gate setup`)",
-                resolved.display()
-            );
-            println!(
-                "ast_feature:  {}",
-                if cfg!(feature = "ast") { "on" } else { "off" }
-            );
-            None
-        }
-    };
-
-    if let Some(ref cfg) = cfg {
-        print_channel_status(cfg);
-    }
-
-    println!("\nconnectors:");
-    if let Some(ref home) = home {
-        let custom = cfg.as_ref().map(|c| c.connectors.as_slice()).unwrap_or(&[]);
-        for spec in all_specs(home, custom) {
-            let state = if !spec.is_detected() {
-                "not installed"
-            } else if spec.config_path.exists()
-                && read_json_object(&spec.config_path)
-                    .map(|root| has_hook(&spec, &root))
-                    .unwrap_or(false)
-            {
-                "hooked"
-            } else {
-                "detected (not hooked)"
-            };
-            println!("  {:<12} {state}", spec.display_name);
-        }
-
-        let (shield_on, shield_count, shield_path) = crate::shield::status_summary();
-        println!(
-            "\nuniversal shield: {} ({shield_count} shims, PATH={})",
-            if shield_on { "enabled" } else { "disabled" },
-            if shield_path { "active" } else { "inactive" }
-        );
-
-        let mcp_files = mcp_wrap::discover_configs(home, cwd.as_deref());
-        if !mcp_files.is_empty() {
-            println!("\nmcp configs (universal discovery):");
-            for path in mcp_files {
-                if let Some(summary) = mcp_wrap::inspect_file(&path) {
-                    println!(
-                        "  {} ({}/{} stdio servers wrapped)",
-                        summary.path.display(),
-                        summary.wrapped,
-                        summary.total_stdio
-                    );
-                }
-            }
-        }
-    }
-
-    let audit_path = audit::resolve_path(
-        &cfg.as_ref()
-            .map(|c| c.audit.path.clone())
-            .unwrap_or_else(|| Config::default().audit.path),
-    );
-    let entries = crate::tui::load(&audit_path);
-    let blocks = entries.iter().filter(|e| e.action == "block").count();
-    let asks = entries.iter().filter(|e| e.action == "ask").count();
-    let warns = entries.iter().filter(|e| e.action == "warn").count();
-    let allows = entries.iter().filter(|e| e.action == "allow").count();
-    println!(
-        "\naudit:        {} ({} total: {} block, {} ask, {} warn, {} allow)",
-        audit_path.display(),
-        entries.len(),
-        blocks,
-        asks,
-        warns,
-        allows
-    );
-    if let Some(last_block) = entries.iter().find(|e| e.action == "block") {
-        println!(
-            "last_block:   {} [{}] {}",
-            audit::format_ts(last_block.ts),
-            last_block.rule,
-            last_block.command
-        );
-    }
-    Ok(())
-}
-
-fn print_channel_status(cfg: &Config) {
-    let tg_status = match cfg.approval.as_ref().and_then(|a| a.telegram.as_ref()) {
-        None => "off".to_string(),
-        Some(tg) => {
-            let has_token = std::env::var(&tg.token_env)
-                .map(|v| !v.trim().is_empty())
-                .unwrap_or(false);
-            if has_token && !tg.chat_id.trim().is_empty() {
-                format!("ready (chat_id={})", tg.chat_id)
-            } else {
-                format!("configured but missing {} or chat_id", tg.token_env)
-            }
-        }
-    };
-    let wh_status = match cfg.alerts.as_ref().and_then(|a| a.webhook.as_ref()) {
-        None => "off".to_string(),
-        Some(wh) => {
-            let has_url = std::env::var(&wh.url_env)
-                .map(|v| !v.trim().is_empty())
-                .unwrap_or(false);
-            if has_url {
-                format!("ready (env={})", wh.url_env)
-            } else {
-                format!("configured but {} is not set", wh.url_env)
-            }
-        }
-    };
-    println!("telegram:     {tg_status}");
-    println!("webhook:      {wh_status}");
-}
-
-fn read_json_object(path: &Path) -> Result<Value> {
+pub(super) fn read_json_object(path: &Path) -> Result<Value> {
     if !path.exists() {
         return Ok(json!({}));
     }
@@ -873,7 +414,9 @@ fn backup_and_write_json(path: &Path, root: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{CustomConnector, HookStyle};
     use crate::connector_hooks::first_executable_token;
+    use std::path::PathBuf;
 
     #[test]
     fn install_and_remove_hooks_work_for_all_builtin_and_custom_connectors() {

@@ -57,9 +57,9 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v2.2.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v2.2.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v2.2.0-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v2.2.1-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 

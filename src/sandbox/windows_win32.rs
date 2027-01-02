@@ -44,7 +44,7 @@ use windows_sys::Win32::System::Threading::{
 use crate::shell;
 
 use super::windows::{build_unicode_env_block, quote_windows_cmdline, WindowsSandboxPlan};
-use super::windows_acl::{to_wide_nul, AclGuard, AppContainerProfile};
+use super::windows_acl::{to_wide_nul, win32_ok, AclGuard, AppContainerProfile};
 use super::NetworkMode;
 
 pub(super) fn exec_appcontainer(plan: &WindowsSandboxPlan) -> Result<ExitCode> {
@@ -183,13 +183,13 @@ fn spawn_confined_child(
             &mut pi,
         )
     };
-    if created == 0 {
-        let err = unsafe { GetLastError() };
-        bail!(
-            "CreateProcessW failed under Windows AppContainer (win32 error {err}) for `{}`",
+    win32_ok(
+        created,
+        &format!(
+            "CreateProcessW failed under Windows AppContainer for `{}`",
             plan.command[0]
-        );
-    }
+        ),
+    )?;
 
     let proc_guard = HandleGuard(pi.hProcess);
     let thread_guard = HandleGuard(pi.hThread);
@@ -238,10 +238,7 @@ fn create_well_known_sid(
             &mut size,
         )
     };
-    if ok == 0 {
-        let err = unsafe { GetLastError() };
-        bail!("CreateWellKnownSid({sid_type}) failed (win32 error {err})");
-    }
+    win32_ok(ok, &format!("CreateWellKnownSid({sid_type}) failed"))?;
     Ok(buf)
 }
 
@@ -267,10 +264,7 @@ impl JobObjectGuard {
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
         };
-        if ok_ext == 0 {
-            let err = unsafe { GetLastError() };
-            bail!("SetInformationJobObject(ExtendedLimit) failed (win32 error {err})");
-        }
+        win32_ok(ok_ext, "SetInformationJobObject(ExtendedLimit) failed")?;
 
         let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
             UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
@@ -289,10 +283,7 @@ impl JobObjectGuard {
                 size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
             )
         };
-        if ok_ui == 0 {
-            let err = unsafe { GetLastError() };
-            bail!("SetInformationJobObject(BasicUIRestrictions) failed (win32 error {err})");
-        }
+        win32_ok(ok_ui, "SetInformationJobObject(BasicUIRestrictions) failed")?;
         Ok(guard)
     }
 }
@@ -331,10 +322,7 @@ impl ProcThreadAttrList {
                 &mut byte_size,
             )
         };
-        if ok_init == 0 {
-            let err = unsafe { GetLastError() };
-            bail!("InitializeProcThreadAttributeList failed (win32 error {err})");
-        }
+        win32_ok(ok_init, "InitializeProcThreadAttributeList failed")?;
         let mut list = Self { buf };
         let ok_upd = unsafe {
             UpdateProcThreadAttribute(
@@ -347,10 +335,10 @@ impl ProcThreadAttrList {
                 ptr::null(),
             )
         };
-        if ok_upd == 0 {
-            let err = unsafe { GetLastError() };
-            bail!("UpdateProcThreadAttribute(SECURITY_CAPABILITIES) failed (win32 error {err})");
-        }
+        win32_ok(
+            ok_upd,
+            "UpdateProcThreadAttribute(SECURITY_CAPABILITIES) failed",
+        )?;
         Ok(list)
     }
 

@@ -282,6 +282,26 @@ fn handle_connection(mut client: TcpStream, state: &SharedState) -> Result<()> {
         }
     }
 
+    forward_to_upstream(
+        &mut client,
+        state,
+        &req,
+        &forward_body,
+        &session_id,
+        is_tools_list,
+        call_tool_name.as_deref(),
+    )
+}
+
+fn forward_to_upstream(
+    client: &mut TcpStream,
+    state: &SharedState,
+    req: &ParsedHttpRequest,
+    forward_body: &[u8],
+    session_id: &str,
+    is_tools_list: bool,
+    call_tool_name: Option<&str>,
+) -> Result<()> {
     let target_url = build_target_url(&state.upstream_base, &req.path);
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
@@ -302,7 +322,7 @@ fn handle_connection(mut client: TcpStream, state: &SharedState) -> Result<()> {
     let resp = if forward_body.is_empty() {
         up_req.call()
     } else {
-        up_req.send_bytes(&forward_body)
+        up_req.send_bytes(forward_body)
     };
     let up_resp = match resp {
         Ok(r) => r,
@@ -313,17 +333,17 @@ fn handle_connection(mut client: TcpStream, state: &SharedState) -> Result<()> {
                 -32001,
                 &format!("agent-gate: upstream MCP endpoint failed: {err}"),
             );
-            return inspect::write_json_response(&mut client, 502, "Bad Gateway", &err_json);
+            return inspect::write_json_response(client, 502, "Bad Gateway", &err_json);
         }
     };
 
     inspect::relay_upstream_response(
         up_resp,
-        &mut client,
+        client,
         state,
-        &session_id,
+        session_id,
         is_tools_list,
-        call_tool_name.as_deref(),
+        call_tool_name,
     )
 }
 

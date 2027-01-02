@@ -240,6 +240,7 @@ pub(crate) fn sanitize_dialog_text(text: &str) -> String {
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn parse_dialog_choice(raw: &str, lease_label: &str, lease_mins: u64) -> LocalOutcome {
     let trimmed = raw.trim();
     if trimmed == "Allow Once" {

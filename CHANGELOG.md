@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2027-01-02
+
+### Fixed
+
+- **Linux CI `clippy -D warnings` (`src/approval_local.rs`):** Gated `parse_dialog_choice` with `#[cfg(any(target_os = "macos", test))]` so non-macOS `clippy -D warnings` builds pass with zero `dead_code` warnings.
+
 ## [2.1.0] - 2027-01-01
 
 ### Added

@@ -243,6 +243,14 @@ pub fn diagnose(policy_path: &Path, include_bom: bool) -> Result<DoctorReport> {
         checks.push(check_installed_skills(h, cwd.as_deref()));
     }
     checks.push(check_audit_chain(cfg.as_ref()));
+    if let Some((detail, fix)) = crate::proctree::binary_shadow_warning() {
+        checks.push(CheckItem {
+            check: "binary-shadow".into(),
+            level: CheckLevel::Warn,
+            detail,
+            fix: Some(fix),
+        });
+    }
 
     let pass = checks
         .iter()
@@ -601,14 +609,11 @@ fn print_human(report: &DoctorReport) {
         );
         println!("  agents:");
         for c in &bom.connectors {
-            let st = if !c.detected {
-                "absent"
-            } else if c.hooked && c.post_hooked {
-                "hooked (pre+post)"
-            } else if c.hooked {
-                "hooked (pre)"
-            } else {
-                "unhooked"
+            let st = match (c.detected, c.hooked, c.post_hooked) {
+                (false, _, _) => "absent",
+                (true, true, true) => "hooked (pre+post)",
+                (true, true, false) => "hooked (pre)",
+                (true, false, _) => "unhooked",
             };
             println!(
                 "    - {:<12} {:<18} {}",

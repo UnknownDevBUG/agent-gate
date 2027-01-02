@@ -57,9 +57,9 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v2.1.1-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v2.1.2-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v2.1.1-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v2.1.2-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
@@ -331,7 +331,7 @@ agent-gate report --pdf security-report.pdf   # uses an installed system Chromiu
 
 Every dynamic value in HTML output is redacted and HTML-escaped under `Content-Security-Policy: script-src 'none'`.
 
-![agent-gate v2.1.1 formal HTML audit report preview](./assets/report-preview.png)
+![agent-gate v2.1.2 formal HTML audit report preview](./assets/report-preview.png)
 
 ---
 

@@ -345,6 +345,81 @@ pub fn current_rss_kb() -> Option<u64> {
     None
 }
 
+/// Scan `PATH` for distinct executable copies of `bin_name` (detects stale binary shadowing).
+pub fn find_path_binaries(bin_name: &str) -> Vec<std::path::PathBuf> {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let mut seen_canon = Vec::new();
+    let mut found = Vec::new();
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin_name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let canon = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+        if !seen_canon.contains(&canon) {
+            seen_canon.push(canon);
+            found.push(candidate);
+        }
+    }
+    found
+}
+
+/// Return `(detail, fix)` when multiple distinct `agent-gate` binaries exist on `PATH`.
+pub fn binary_shadow_warning() -> Option<(String, String)> {
+    let bin_name = if cfg!(windows) {
+        "agent-gate.exe"
+    } else {
+        "agent-gate"
+    };
+    let bins = find_path_binaries(bin_name);
+    if bins.len() <= 1 {
+        return None;
+    }
+    let list: Vec<String> = bins.iter().map(|p| p.display().to_string()).collect();
+    Some((
+        format!(
+            "{} distinct `{bin_name}` binaries on PATH: {}",
+            bins.len(),
+            list.join(", ")
+        ),
+        format!(
+            "remove stale copy so only {} remains on PATH",
+            bins[0].display()
+        ),
+    ))
+}
+
+/// True if `cmd_name` is a POSIX shell invoked strictly to run `agent-gate ... hook`
+/// (with zero shell metacharacters so piggybacked commands can never bypass shield).
+pub fn is_self_hook_shell_command(cmd_name: &str, args: &[std::ffi::OsString]) -> bool {
+    if !matches!(cmd_name, "sh" | "bash" | "zsh" | "dash") || args.len() != 2 {
+        return false;
+    }
+    if args[0] != "-c" {
+        return false;
+    }
+    let script = args[1].to_string_lossy();
+    let trimmed = script.trim();
+    if trimmed.contains([';', '|', '&', '`', '\n', '\r', '>', '<']) || trimmed.contains("$(") {
+        return false;
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.last() != Some(&"hook") {
+        return false;
+    }
+    let cmd_idx = tokens
+        .iter()
+        .position(|t| !t.contains('=') || t.starts_with('-'))
+        .unwrap_or(0);
+    let Some(bin) = tokens.get(cmd_idx) else {
+        return false;
+    };
+    let bin_clean = bin.trim_matches(['\'', '"']);
+    bin_clean == "agent-gate" || bin_clean.ends_with("/agent-gate")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,5 +542,33 @@ mod tests {
         assert!(!chain.is_empty(), "expected at least one ancestor process");
         assert!(chain.iter().all(|a| a.pid > 1));
         assert!(current_rss_kb().is_some_and(|kb| kb > 0));
+    }
+
+    #[test]
+    fn self_hook_shell_exemption_allows_clean_hook_and_rejects_piggyback() {
+        let os = |s: &str| std::ffi::OsString::from(s);
+        assert!(is_self_hook_shell_command(
+            "sh",
+            &[
+                os("-c"),
+                os("agent-gate --policy /Users/dev/.config/agent-gate.yaml hook")
+            ]
+        ));
+        assert!(is_self_hook_shell_command(
+            "bash",
+            &[
+                os("-c"),
+                os("AGENT_GATE_AGENT=codex /usr/local/bin/agent-gate --policy /p.yaml hook")
+            ]
+        ));
+        // Piggybacked shell metacharacters must NEVER be exempted.
+        assert!(!is_self_hook_shell_command(
+            "sh",
+            &[os("-c"), os("agent-gate --policy /p.yaml hook && rm -rf /")]
+        ));
+        assert!(!is_self_hook_shell_command(
+            "sh",
+            &[os("-c"), os("agent-gate --policy /p.yaml hook; whoami")]
+        ));
     }
 }

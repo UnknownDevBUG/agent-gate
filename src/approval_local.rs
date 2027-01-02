@@ -24,6 +24,10 @@ const MACOS_DIALOG_SCRIPT: &str = r#"on run argv
     set msg to item 1 of argv
     set leaseBtn to item 2 of argv
     set waitSecs to (item 3 of argv) as integer
+    try
+        display notification msg with title "agent-gate: approval required" sound name "Ping"
+    end try
+    activate
     set res to display dialog msg with title "agent-gate: approval required" buttons {"Deny", "Allow Once", leaseBtn} default button "Deny" cancel button "Deny" with icon caution giving up after waitSecs
     if gave up of res then return "timeout"
     return button returned of res

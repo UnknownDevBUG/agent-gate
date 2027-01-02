@@ -330,6 +330,27 @@ def main() -> int:
                 fn_start = None
                 depth = 0
 
+    # 8. Use Case alignment guard: every UC-NN in traceability-matrix.md must exist in docs/product/README.md.
+    trace_doc = ROOT / "docs/testing/traceability-matrix.md"
+    prod_doc = ROOT / "docs/product/README.md"
+    if trace_doc.exists() and prod_doc.exists():
+        trace_ucs = set(re.findall(r"\bUC-(\d{2})\b", trace_doc.read_text(encoding="utf-8")))
+        prod_ucs = set(re.findall(r"\bUC-(\d{2})\b", prod_doc.read_text(encoding="utf-8")))
+        for missing_uc in sorted(trace_ucs - prod_ucs):
+            errors.append(
+                f"docs/product/README.md missing UC-{missing_uc} (present in docs/testing/traceability-matrix.md)"
+            )
+
+    # 9. Public README Configuration coverage guard: core top-level policy sections must stay documented.
+    readme_p = ROOT / "README.md"
+    if readme_p.exists():
+        readme_txt = readme_p.read_text(encoding="utf-8")
+        m_cfg = re.search(r"## Configuration(.*?)(?=\n## |\Z)", readme_txt, re.S)
+        cfg_block = m_cfg.group(1) if m_cfg else ""
+        for key in ("autonomy:", "approval:", "shield:", "taint:", "broker:", "sandbox:", "traffic:", "audit:"):
+            if key not in cfg_block:
+                errors.append(f"README.md ## Configuration missing top-level policy key `{key}`")
+
     if errors:
         for e in errors:
             print(f"VERSION DRIFT: {e}", file=sys.stderr)

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.2] - 2027-01-02
+
+### Added
+
+- **PATH Binary Shadow Check (`src/doctor.rs`, `src/proctree.rs`, `scripts/release.sh`):** `agent-gate doctor` warns if multiple distinct `agent-gate` binaries exist on `PATH` (preventing stale copies from shadowing upgrades), and `scripts/release.sh` syncs `~/.cargo/bin/agent-gate` when present.
+- **Doc Sync Recurrence Guards (`scripts/version-check.py`):** Verifies `UC-NN` alignment between `docs/testing/traceability-matrix.md` and `docs/product/README.md`, and checks that all core top-level policy sections (`autonomy`, `approval`, `shield`, `taint`, `broker`, `sandbox`, `traffic`, `audit`) stay documented in `README.md`.
+
+### Fixed
+
+- **macOS Approval Dialog Visibility (`src/approval_local.rs`):** Added `display notification ... sound name "Ping"` and `activate` before `display dialog` so approval prompts come to the foreground with an audible alert instead of hiding behind active windows.
+- **Shield Self-Hook Loop Prevention (`src/shield.rs`, `src/proctree.rs`):** Exempted strict `sh -c 'agent-gate ... hook'` wrapper invocations (with zero shell metacharacters) from PATH Shield double-gating so IDE hooks do not trip `circuit-breaker`.
+
 ## [2.1.1] - 2027-01-02
 
 ### Fixed

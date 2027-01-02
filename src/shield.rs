@@ -72,8 +72,10 @@ pub fn dispatch(cmd_name: &str) -> ExitCode {
         return ExitCode::from(127);
     };
 
-    // Recursion guard: only bypass if the exact same shimmed command is re-entering itself.
-    if std::env::var(SHIELD_ACTIVE_ENV).is_ok_and(|v| v == cmd_name) {
+    // Recursion guard: bypass exact self re-entry or IDE wrappers invoking `agent-gate ... hook`.
+    if std::env::var(SHIELD_ACTIVE_ENV).is_ok_and(|v| v == cmd_name)
+        || proctree::is_self_hook_shell_command(cmd_name, &args)
+    {
         return exec_real(&real_bin, &args, &clean_path, None);
     }
 

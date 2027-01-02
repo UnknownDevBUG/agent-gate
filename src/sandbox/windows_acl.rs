@@ -1,7 +1,10 @@
 //! Windows AppContainer profile lifecycle and NTFS DACL guard (`#[cfg(target_os = "windows")]`).
 //!
-//! Creates a transient per-invocation AppContainer SID, applies explicit ALLOW and DENY ACEs
-//! in deterministic order, and revokes every touched ACE + deletes the profile on `Drop`.
+//! Creates a transient per-invocation AppContainer SID. Because Windows `SeAccessCheck`
+//! ignores `ACCESS_DENIED_ACE` entries targeting an AppContainer Package SID (`S-1-15-2-*`),
+//! secret and read-only files inside an allowed directory are sealed FIRST with
+//! `PROTECTED_DACL_SECURITY_INFORMATION` before the workspace grant is applied, and their
+//! original DACLs are restored verbatim on `Drop`.
 
 #![cfg(target_os = "windows")]
 
@@ -12,19 +15,25 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Result};
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{
+    GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-    ACCESS_MODE, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT,
-    TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    ACCESS_MODE, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS,
+    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
     DeriveAppContainerSidFromAppContainerName, GetAppContainerFolderPath,
 };
 use windows_sys::Win32::Security::{
-    FreeSid, ACE_FLAGS, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    CreateWellKnownSid, FreeSid, GetSecurityDescriptorControl, WinBuiltinAnyPackageSid, ACE_FLAGS,
+    ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE, SE_DACL_PROTECTED,
+    UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
+use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 
 use crate::audit;
@@ -104,37 +113,160 @@ impl Drop for AppContainerProfile {
     }
 }
 
+struct SavedDacl {
+    path: PathBuf,
+    sd: PSECURITY_DESCRIPTOR,
+    dacl: *mut ACL,
+    was_protected: bool,
+}
+
+impl Drop for SavedDacl {
+    fn drop(&mut self) {
+        let info = DACL_SECURITY_INFORMATION
+            | if self.was_protected {
+                PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                UNPROTECTED_DACL_SECURITY_INFORMATION
+            };
+        let path_w = to_wide_nul(&self.path);
+        unsafe {
+            let _ = SetNamedSecurityInfoW(
+                path_w.as_ptr(),
+                SE_FILE_OBJECT,
+                info,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                self.dacl,
+                ptr::null(),
+            );
+            if !self.sd.is_null() {
+                LocalFree(self.sd);
+            }
+        }
+    }
+}
+
 pub(super) struct AclGuard {
     sid: PSID,
-    touched: Vec<PathBuf>,
+    any_pkg_sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+    // Sealed files/dirs are restored verbatim after granted directories have our SID revoked.
+    sealed: Vec<SavedDacl>,
+    granted: Vec<PathBuf>,
 }
 
 impl AclGuard {
-    pub(super) fn new(sid: PSID) -> Self {
-        Self {
-            sid,
-            touched: Vec::new(),
+    pub(super) fn new(sid: PSID) -> Result<Self> {
+        let mut any_pkg_sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = any_pkg_sid.len() as u32;
+        let ok = unsafe {
+            CreateWellKnownSid(
+                WinBuiltinAnyPackageSid,
+                ptr::null_mut(),
+                any_pkg_sid.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            bail!("CreateWellKnownSid(WinBuiltinAnyPackageSid) failed (win32 error {err})");
         }
+        Ok(Self {
+            sid,
+            any_pkg_sid,
+            sealed: Vec::new(),
+            granted: Vec::new(),
+        })
     }
 
-    pub(super) fn apply(
+    /// Seal a secret file or directory BEFORE workspace grants so inheritance never adds our SID.
+    pub(super) fn seal_no_appcontainer(&mut self, path: &Path) -> Result<()> {
+        let saved = capture_dacl(path)?;
+        let entries = [
+            explicit_access(self.sid, 0, REVOKE_ACCESS, NO_INHERITANCE),
+            explicit_access(
+                self.any_pkg_sid.as_mut_ptr().cast(),
+                0,
+                REVOKE_ACCESS,
+                NO_INHERITANCE,
+            ),
+        ];
+        apply_entries_to_dacl(
+            path,
+            saved.dacl,
+            &entries,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        )?;
+        self.sealed.push(saved);
+        Ok(())
+    }
+
+    /// Seal a policy/hook file as read-only for our AppContainer SID BEFORE workspace grants.
+    pub(super) fn seal_read_only(&mut self, path: &Path) -> Result<()> {
+        let saved = capture_dacl(path)?;
+        let entries = [
+            explicit_access(
+                self.any_pkg_sid.as_mut_ptr().cast(),
+                0,
+                REVOKE_ACCESS,
+                NO_INHERITANCE,
+            ),
+            explicit_access(self.sid, FILE_GENERIC_READ, GRANT_ACCESS, NO_INHERITANCE),
+        ];
+        apply_entries_to_dacl(
+            path,
+            saved.dacl,
+            &entries,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        )?;
+        self.sealed.push(saved);
+        Ok(())
+    }
+
+    /// Grant directory access to our AppContainer SID (sealed children keep `SE_DACL_PROTECTED`).
+    pub(super) fn grant_dir(
         &mut self,
         path: &Path,
         permissions: u32,
-        mode: ACCESS_MODE,
         inheritance: ACE_FLAGS,
     ) -> Result<()> {
-        update_file_dacl(path, self.sid, permissions, mode, inheritance)?;
-        self.touched.push(path.to_path_buf());
+        let saved = capture_dacl(path)?;
+        let entries = [explicit_access(
+            self.sid,
+            permissions,
+            GRANT_ACCESS,
+            inheritance,
+        )];
+        let res = apply_entries_to_dacl(path, saved.dacl, &entries, DACL_SECURITY_INFORMATION);
+        // Do not auto-restore via SavedDacl; drop() revokes only our explicit ACE cleanly.
+        let sd = saved.sd;
+        std::mem::forget(saved);
+        if !sd.is_null() {
+            unsafe { LocalFree(sd) };
+        }
+        res?;
+        self.granted.push(path.to_path_buf());
         Ok(())
     }
 }
 
 impl Drop for AclGuard {
     fn drop(&mut self) {
-        // Revoke in reverse order so DENY overrides are cleared before directory grants.
-        for path in self.touched.iter().rev() {
-            let _ = update_file_dacl(path, self.sid, 0, REVOKE_ACCESS, NO_INHERITANCE);
+        // 1. Revoke directory grants first so unprotecting sealed children cannot re-inherit our SID.
+        for path in self.granted.iter().rev() {
+            if let Ok(saved) = capture_dacl(path) {
+                let entries = [explicit_access(self.sid, 0, REVOKE_ACCESS, NO_INHERITANCE)];
+                let _ =
+                    apply_entries_to_dacl(path, saved.dacl, &entries, DACL_SECURITY_INFORMATION);
+                let sd = saved.sd;
+                std::mem::forget(saved);
+                if !sd.is_null() {
+                    unsafe { LocalFree(sd) };
+                }
+            }
+        }
+        // 2. Restore each sealed file/dir DACL and inheritance state verbatim.
+        while let Some(saved) = self.sealed.pop() {
+            drop(saved);
         }
     }
 }
@@ -143,35 +275,30 @@ pub(super) fn to_wide_nul<S: AsRef<OsStr>>(s: S) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
 }
 
-fn resolve_appcontainer_temp_dir(sid: PSID) -> Option<PathBuf> {
-    let mut sid_str = ptr::null_mut();
-    if unsafe { ConvertSidToStringSidW(sid, &mut sid_str) } == 0 || sid_str.is_null() {
-        return None;
-    }
-    let mut folder_ptr = ptr::null_mut();
-    let hr = unsafe { GetAppContainerFolderPath(sid_str, &mut folder_ptr) };
-    unsafe { LocalFree(sid_str.cast()) };
-    if hr < 0 || folder_ptr.is_null() {
-        return None;
-    }
-    let folder = unsafe { wide_ptr_to_path(folder_ptr) };
-    unsafe { CoTaskMemFree(folder_ptr.cast()) };
-    let temp = folder.join("Temp");
-    let _ = std::fs::create_dir_all(&temp);
-    Some(temp)
-}
-
-fn update_file_dacl(
-    path: &Path,
+fn explicit_access(
     sid: PSID,
     permissions: u32,
     mode: ACCESS_MODE,
     inheritance: ACE_FLAGS,
-) -> Result<()> {
+) -> EXPLICIT_ACCESS_W {
+    EXPLICIT_ACCESS_W {
+        grfAccessPermissions: permissions,
+        grfAccessMode: mode,
+        grfInheritance: inheritance,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: ptr::null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_UNKNOWN,
+            ptstrName: sid.cast(),
+        },
+    }
+}
+
+fn capture_dacl(path: &Path) -> Result<SavedDacl> {
     let path_w = to_wide_nul(path);
     let mut old_dacl: *mut ACL = ptr::null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-
     let status = unsafe {
         GetNamedSecurityInfoW(
             path_w.as_ptr(),
@@ -190,37 +317,49 @@ fn update_file_dacl(
             path.display()
         );
     }
+    let mut control: u16 = 0;
+    let mut revision: u32 = 0;
+    let was_protected =
+        if unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } != 0 {
+            (control & SE_DACL_PROTECTED) != 0
+        } else {
+            false
+        };
+    Ok(SavedDacl {
+        path: path.to_path_buf(),
+        sd,
+        dacl: old_dacl,
+        was_protected,
+    })
+}
 
-    let ea = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: permissions,
-        grfAccessMode: mode,
-        grfInheritance: inheritance,
-        Trustee: TRUSTEE_W {
-            pMultipleTrustee: ptr::null_mut(),
-            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-            TrusteeForm: TRUSTEE_IS_SID,
-            TrusteeType: TRUSTEE_IS_UNKNOWN,
-            ptstrName: sid.cast(),
-        },
-    };
-
+fn apply_entries_to_dacl(
+    path: &Path,
+    old_dacl: *const ACL,
+    entries: &[EXPLICIT_ACCESS_W],
+    security_info: u32,
+) -> Result<()> {
     let mut new_dacl: *mut ACL = ptr::null_mut();
-    let merge_status = unsafe { SetEntriesInAclW(1, &ea, old_dacl, &mut new_dacl) };
+    let merge_status = unsafe {
+        SetEntriesInAclW(
+            entries.len() as u32,
+            entries.as_ptr(),
+            old_dacl,
+            &mut new_dacl,
+        )
+    };
     if merge_status != ERROR_SUCCESS {
-        if !sd.is_null() {
-            unsafe { LocalFree(sd) };
-        }
         bail!(
             "SetEntriesInAclW failed on {} (win32 error {merge_status})",
             path.display()
         );
     }
-
+    let path_w = to_wide_nul(path);
     let set_status = unsafe {
         SetNamedSecurityInfoW(
             path_w.as_ptr(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            security_info,
             ptr::null_mut(),
             ptr::null_mut(),
             new_dacl,
@@ -230,9 +369,6 @@ fn update_file_dacl(
     if !new_dacl.is_null() {
         unsafe { LocalFree(new_dacl.cast()) };
     }
-    if !sd.is_null() {
-        unsafe { LocalFree(sd) };
-    }
     if set_status != ERROR_SUCCESS {
         bail!(
             "SetNamedSecurityInfoW failed on {} (win32 error {set_status})",
@@ -240,6 +376,24 @@ fn update_file_dacl(
         );
     }
     Ok(())
+}
+
+fn resolve_appcontainer_temp_dir(sid: PSID) -> Option<PathBuf> {
+    let mut sid_str = ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(sid, &mut sid_str) } == 0 || sid_str.is_null() {
+        return None;
+    }
+    let mut folder_ptr = ptr::null_mut();
+    let hr = unsafe { GetAppContainerFolderPath(sid_str, &mut folder_ptr) };
+    unsafe { LocalFree(sid_str.cast()) };
+    if hr < 0 || folder_ptr.is_null() {
+        return None;
+    }
+    let folder = unsafe { wide_ptr_to_path(folder_ptr) };
+    unsafe { CoTaskMemFree(folder_ptr.cast()) };
+    let temp = folder.join("Temp");
+    let _ = std::fs::create_dir_all(&temp);
+    Some(temp)
 }
 
 unsafe fn wide_ptr_to_path(ptr: *const u16) -> PathBuf {

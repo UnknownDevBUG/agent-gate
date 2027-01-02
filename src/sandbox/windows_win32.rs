@@ -14,15 +14,12 @@ use std::ptr;
 
 use anyhow::{bail, Context, Result};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Security::Authorization::{DENY_ACCESS, GRANT_ACCESS};
 use windows_sys::Win32::Security::{
     CreateWellKnownSid, WinCapabilityInternetClientSid, WinCapabilityPrivateNetworkClientServerSid,
-    NO_INHERITANCE, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT, WELL_KNOWN_SID_TYPE,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ALL_ACCESS, FILE_GENERIC_WRITE, WRITE_DAC, WRITE_OWNER,
-};
+use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
@@ -52,7 +49,7 @@ use super::NetworkMode;
 
 pub(super) fn exec_appcontainer(plan: &WindowsSandboxPlan) -> Result<ExitCode> {
     let profile = AppContainerProfile::create_transient()?;
-    let mut acl_guard = AclGuard::new(profile.sid());
+    let mut acl_guard = AclGuard::new(profile.sid())?;
     apply_plan_acls(&mut acl_guard, plan)?;
 
     let job = JobObjectGuard::create()?;
@@ -87,53 +84,39 @@ pub(super) fn exec_appcontainer(plan: &WindowsSandboxPlan) -> Result<ExitCode> {
 }
 
 fn apply_plan_acls(acl_guard: &mut AclGuard, plan: &WindowsSandboxPlan) -> Result<()> {
-    // 1. Grant full access on workspace and approved runtime directories first.
+    // 1. Seal denied secret files/dirs and read-only policy/hook files FIRST with
+    //    PROTECTED_DACL_SECURITY_INFORMATION so subsequent workspace grants never inherit into them.
+    for denied in &plan.deny_read_paths {
+        if denied.exists() {
+            acl_guard.seal_no_appcontainer(denied).with_context(|| {
+                format!(
+                    "fail-closed: cannot seal AppContainer read-deny DACL on {}",
+                    denied.display()
+                )
+            })?;
+        }
+    }
+
+    for protected in &plan.deny_write_paths {
+        if protected.exists() {
+            acl_guard.seal_read_only(protected).with_context(|| {
+                format!(
+                    "fail-closed: cannot seal AppContainer read-only DACL on {}",
+                    protected.display()
+                )
+            })?;
+        }
+    }
+
+    // 2. Grant workspace and approved runtime directories (sealed children stay protected).
     for dir in &plan.allow_write_dirs {
         if dir.exists() {
             acl_guard
-                .apply(
-                    dir,
-                    FILE_ALL_ACCESS,
-                    GRANT_ACCESS,
-                    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-                )
+                .grant_dir(dir, FILE_ALL_ACCESS, SUB_CONTAINERS_AND_OBJECTS_INHERIT)
                 .with_context(|| {
                     format!(
                         "failed to grant AppContainer workspace access on {}",
                         dir.display()
-                    )
-                })?;
-        }
-    }
-
-    // 2. Apply explicit DENY ACEs after directory grants so explicit DENY overrides inherited ALLOW.
-    for denied in &plan.deny_read_paths {
-        if denied.exists() {
-            let inherit = if denied.is_dir() {
-                SUB_CONTAINERS_AND_OBJECTS_INHERIT
-            } else {
-                NO_INHERITANCE
-            };
-            acl_guard
-                .apply(denied, FILE_ALL_ACCESS, DENY_ACCESS, inherit)
-                .with_context(|| {
-                    format!(
-                        "fail-closed: cannot apply AppContainer read-deny ACE on {}",
-                        denied.display()
-                    )
-                })?;
-        }
-    }
-
-    let write_deny_mask = FILE_GENERIC_WRITE | DELETE | WRITE_DAC | WRITE_OWNER;
-    for protected in &plan.deny_write_paths {
-        if protected.exists() {
-            acl_guard
-                .apply(protected, write_deny_mask, DENY_ACCESS, NO_INHERITANCE)
-                .with_context(|| {
-                    format!(
-                        "fail-closed: cannot apply AppContainer write-deny ACE on {}",
-                        protected.display()
                     )
                 })?;
         }

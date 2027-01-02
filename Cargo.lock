@@ -27,6 +27,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-bash",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

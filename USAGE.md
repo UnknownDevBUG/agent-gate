@@ -64,7 +64,7 @@ agent-gate --version
 ```
 
 > [!NOTE]
-> On Windows (`x86_64-pc-windows-msvc`), hooks, policy evaluation, AST expansion, MCP proxy, proxy DLP, audit verification, and TUI work natively. OS kernel sandboxing (`agent-gate sandbox`) is unsupported on Windows and fails closed with an explicit error.
+> On Windows (`x86_64-pc-windows-msvc`), hooks, policy evaluation, AST expansion, MCP proxy, proxy DLP, audit verification, TUI, and OS kernel sandboxing (`agent-gate sandbox` via native AppContainer + Job Objects) work natively without administrator privileges or Docker.
 
 ### Build from source (Rust 1.89+)
 
@@ -199,7 +199,7 @@ When `agent-gate.lock` is present, `mcp-proxy` checks live `tools/list` response
 
 ### Category C: Isolate untrusted runs at the OS kernel
 
-Hooks and shell wrappers cannot stop a process that invokes `/bin/sh` or `python3` directly. Use `agent-gate sandbox` to enforce kernel boundaries on macOS (`sandbox-exec`) and Linux (`bwrap`):
+Hooks and shell wrappers cannot stop a process that invokes `/bin/sh` or `python3` directly. Use `agent-gate sandbox` to enforce kernel boundaries on macOS (`sandbox-exec`), Linux (`bwrap`), and Windows (AppContainer + Job Objects):
 
 ```sh
 # Deny reads to ~/.ssh, ~/.aws, workspace .env/private keys, and bound writes to $PWD
@@ -225,7 +225,7 @@ $ agent-gate sandbox --allow-host api.anthropic.com -- curl -sI https://evil.exa
 HTTP/1.1 403 Forbidden
 ```
 
-With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux, `bwrap --unshare-net` isolates loopback, so `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
+With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux (`bwrap --unshare-net`) and Windows (AppContainer loopback exemptions require administrator privileges), `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
 
 ![How OS sandbox egress and Secret Broker keep live API keys out of the agent](./assets/explainers/broker-egress.jpg)
 

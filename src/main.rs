@@ -334,7 +334,7 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap)
+    /// Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap / Windows AppContainer)
     Sandbox {
         /// Cut outbound network access (allows localhost only on macOS, unshared net on Linux)
         #[arg(long, conflicts_with = "allow_host")]

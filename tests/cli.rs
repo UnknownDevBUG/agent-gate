@@ -862,8 +862,8 @@ fn workspace_jail_circuit_breaker_and_sandbox_dry_run_work() {
         String::from_utf8_lossy(&tripped.stderr)
     );
 
-    // 3. Sandbox --dry-run prints the OS sandbox specification cleanly on macOS/Linux.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // 3. Sandbox --dry-run prints the OS sandbox specification cleanly on macOS/Linux/Windows.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
         let sb = Command::new(bin())
             .current_dir(&dir)
@@ -886,7 +886,9 @@ fn workspace_jail_circuit_breaker_and_sandbox_dry_run_work() {
         );
         let stdout = String::from_utf8_lossy(&sb.stdout);
         assert!(
-            stdout.contains(".ssh") || stdout.contains("--unshare-net"),
+            stdout.contains(".ssh")
+                || stdout.contains("--unshare-net")
+                || stdout.contains("AppContainer"),
             "stdout: {stdout}"
         );
     }
@@ -2479,4 +2481,168 @@ fn local_approval_in_starter_policy_fails_closed_headless_and_non_tty_respects_o
         .args(["--policy", pol.to_str().unwrap(), "unlock"])
         .output();
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_appcontainer_sandbox_enforces_isolation() {
+    let root = temp_dir("win-appcontainer");
+    let ws = root.join("workspace");
+    let outside = root.join("outside");
+    let fake_home = root.join("home");
+    let ssh_dir = fake_home.join(".ssh");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&ssh_dir).unwrap();
+
+    let pol = ws.join("agent-gate.yaml");
+    fs::write(&pol, "mode: enforce\n").unwrap();
+    let env_secret = ws.join(".env");
+    fs::write(&env_secret, "TOP_SECRET_WIN_TOKEN=supersecret123\n").unwrap();
+    let env_example = ws.join(".env.example");
+    fs::write(&env_example, "EXAMPLE_KEY=placeholder\n").unwrap();
+    let ssh_key = ssh_dir.join("id_rsa");
+    fs::write(&ssh_key, "SSH_PRIVATE_KEY_DATA\n").unwrap();
+
+    // 1. In-workspace write and .env.example read succeed inside AppContainer.
+    let ok_write = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            "echo sandbox_ok > inside.txt && type .env.example",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok_write.status.success(),
+        "in-workspace write/read failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&ok_write.stdout),
+        String::from_utf8_lossy(&ok_write.stderr)
+    );
+    assert!(ws.join("inside.txt").exists(), "inside.txt not created");
+    assert!(String::from_utf8_lossy(&ok_write.stdout).contains("EXAMPLE_KEY=placeholder"));
+
+    // 2. Reading workspace .env is denied by explicit AppContainer DENY ACE.
+    let deny_env = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            "type .env",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !deny_env.status.success(),
+        "workspace .env read unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&deny_env.stdout)
+    );
+    assert!(!String::from_utf8_lossy(&deny_env.stdout).contains("TOP_SECRET_WIN_TOKEN"));
+
+    // 3. Reading credential directory (%USERPROFILE%\.ssh\id_rsa) is denied by kernel.
+    let deny_ssh = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            "type",
+            ssh_key.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !deny_ssh.status.success(),
+        "credential .ssh/id_rsa read unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&deny_ssh.stdout)
+    );
+    assert!(!String::from_utf8_lossy(&deny_ssh.stdout).contains("SSH_PRIVATE_KEY_DATA"));
+
+    // 4. Writing outside workspace is denied by kernel.
+    let escape_file = outside.join("escaped.txt");
+    let deny_write = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            &format!("echo pwned > {}", escape_file.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !deny_write.status.success() && !escape_file.exists(),
+        "out-of-workspace write succeeded unexpectedly!"
+    );
+
+    // 5. Policy file inside workspace remains write-protected.
+    let deny_policy_write = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            "echo mode: observe > agent-gate.yaml",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !deny_policy_write.status.success(),
+        "policy file write unexpectedly succeeded!"
+    );
+    assert_eq!(fs::read_to_string(&pol).unwrap(), "mode: enforce\n");
+
+    // 6. Child exit code propagates accurately through Job Object + AppContainer runner.
+    let exit_prop = Command::new(bin())
+        .current_dir(&ws)
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .args([
+            "--policy",
+            pol.to_str().unwrap(),
+            "sandbox",
+            "--no-net",
+            "--",
+            "cmd.exe",
+            "/C",
+            "exit /b 7",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(exit_prop.status.code(), Some(7));
+
+    let _ = fs::remove_dir_all(&root);
 }

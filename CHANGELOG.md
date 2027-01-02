@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Windows Native Kernel Sandbox (`src/sandbox/windows.rs`, `src/sandbox/windows_win32.rs`, [#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)):**
+  - Enforces OS-level isolation on Windows via transient per-run AppContainer profiles (Low-Box SID), explicit NTFS `DENY` ACEs for workspace `.env`/private keys, credential directories, and policy/hook files (with reverse-order RAII ACL and profile cleanup), Job Objects (`KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`, no breakaway, UI restrictions) assigned before `ResumeThread`, and zero-capability `--no-net` network blocking.
+  - Adds target-only `windows-sys 0.61` (`cfg(windows)` only; zero new transitive crates in `Cargo.lock`) and real Windows CI AppContainer integration tests (`tests/cli.rs::windows_appcontainer_sandbox_enforces_isolation`).
+
 ## [2.1.2] - 2027-01-02
 
 ### Added

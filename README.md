@@ -59,7 +59,7 @@ Works with **any CLI agent or local model**. Built-in native hooks cover **Claud
 | **Memory & Skill Guard (`ASI06`, `scan`)** | Blocks prompt injection and invisible Unicode smuggling in `Write`/`Edit` to instruction files, and discovers dot-dir agent configs (`JSON`/`JSONC`/`TOML`) by structure instead of vendor names. |
 | **Session Taint (`ASI01`/`ASI02`)** | Tracks file-locked TTL taint (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id`; escalates sinks to `ask` and blocks the Lethal Trifecta. |
 | **Supply-Chain Lockfile (`lockfile`, `ASI04`)** | Pins SHA-256 hashes of MCP servers, `tools/list` schemas, and skills in `agent-gate.lock`; fails closed in `mcp-proxy` on schema drift. |
-| **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec` or Linux `bwrap`; `--allow-host` restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
+| **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec`, Linux `bwrap`, or Windows AppContainer + Job Objects; `--allow-host` (macOS) restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
 | **Proxy DLP & Secret Broker (`--broker`, `ASI03`)** | Returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies; replaces child API keys with `AG_TOK_*` dummy tokens injected strictly on bound hosts. |
 | **Autonomy Dial, USD Cost Cap & Undo (`ASI08`/`ASI10`)** | Four autonomy levels (`l0` read-only to `l3` auto-allow `ask`), hard hourly/daily USD proxy caps (`HTTP 429`), and SHA-256 `agent-gate undo` workspace snapshots and rollback. |
 | **Live In-TUI & Desktop Approvals (`tui`, `approval`)** | Pending `ASK` prompts appear live in `agent-gate tui` (`y` Allow Once, `t` Allow 15m, `n` Deny; works over SSH) or pop up a native OS dialog with a 15-minute lease; human terminals auto-unlock and re-lock OS-locked policies in one step. |
@@ -137,7 +137,7 @@ agent-gate status                   # inspect hooked agents, Universal Shield, M
 agent-gate mode enforce             # switch from observe to enforce when ready
 ```
 
-For **any** CLI agent (no hooks or MCP required), or with an **OS Kernel Sandbox** (macOS `sandbox-exec` / Linux `bwrap`):
+For **any** CLI agent (no hooks or MCP required), or with an **OS Kernel Sandbox** (macOS `sandbox-exec` / Linux `bwrap` / Windows AppContainer):
 
 ```sh
 eval "$(agent-gate env)" && ag <any-ai-agent>
@@ -337,7 +337,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `lock [--all]` | Lock agent-gate.yaml (and optionally hook configs with --all) at the OS level |
 | `unlock [--all]` | Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all) |
 | `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
-| `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
+| `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap / Windows AppContainer) |
 | `shield <action> [--cmds <CMDS>]` | Enable, disable, or inspect vendor-agnostic Universal PATH Shield (`enable`, `disable`, `status`) |
 | `autonomy <level>` | Inspect or switch the 4-tier Autonomy Dial (`l0` read-only, `l1` supervised, `l2` guarded, `l3` autonomous) |
 | `undo <action> [--dir DIR] [--id ID] [--label TEXT] [--dry-run]` | Save, list, or restore workspace file snapshots (`save`, `list`, `restore`) |
@@ -377,7 +377,7 @@ cargo test --locked --features ast --test corpus
 See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enforces vs. out-of-scope threats) and vulnerability disclosure instructions. Key limits:
 
 - **Hook-only mode is cooperative:** without `agent-gate sandbox`, commands run as your OS user; an agent that bypasses hooks or invokes `/bin/sh` directly instead of `$SHELL` avoids hook checks. Use `agent-gate sandbox` when you need kernel-enforced filesystem and network isolation.
-- **No kernel sandbox on Windows:** `agent-gate sandbox` enforces isolation on macOS (`sandbox-exec`) and Linux (`bwrap`); on Windows it refuses to fake enforcement and reports unsupported.
+- **Kernel `--allow-host` egress bridge is macOS-only:** `agent-gate sandbox` enforces filesystem, secret-read, and `--no-net` kernel isolation across macOS (`sandbox-exec`), Linux (`bwrap`), and Windows (AppContainer + Job Objects); `--allow-host` requires macOS Seatbelt and fails closed on Linux/Windows with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
 - **Shell analysis is static:** semantic normalization + `tree-sitter-bash` AST catch pipes, `$(...)`, `sudo`/`env`, `/bin/bash -x -c`, `eval`, and heredocs, but cannot predict dynamic runtime `$VAR` expansion or arbitrary compiled binaries.
 - **Rules need local tuning:** built-in packs (`default`, `strict`, `paranoid`) are starting baselines. Review and adapt them to your workflow.
 

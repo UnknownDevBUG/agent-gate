@@ -1,6 +1,5 @@
 //! Linux Bubblewrap (`bwrap`) backend.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Command as ProcessCommand, ExitCode};
@@ -14,7 +13,7 @@ use crate::shell;
 
 #[cfg(target_os = "linux")]
 use super::SandboxOptions;
-use super::{AGENT_STATE_REL_DIRS, DENIED_HOME_REL_PATHS};
+use super::{collect_workspace_secret_files, AGENT_STATE_REL_DIRS, DENIED_HOME_REL_PATHS};
 
 #[cfg(target_os = "linux")]
 pub(super) fn run(
@@ -146,43 +145,6 @@ fn exec_bwrap(args: &[String], policy_abs: &Path, command: &[String]) -> Result<
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn collect_workspace_secret_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    const MAX_DEPTH: usize = 8;
-    const MAX_SECRET_FILES: usize = 256;
-    use crate::catalog::SKIP_DIRS;
-    if depth > MAX_DEPTH || out.len() >= MAX_SECRET_FILES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut sorted: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    sorted.sort();
-    for p in sorted {
-        if out.len() >= MAX_SECRET_FILES {
-            break;
-        }
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            if is_workspace_secret_file(&p) {
-                out.push(p);
-            }
-            continue;
-        }
-        if meta.is_dir() {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !SKIP_DIRS.contains(&name) {
-                collect_workspace_secret_files(&p, depth + 1, out);
-            }
-        } else if meta.is_file() && is_workspace_secret_file(&p) {
-            out.push(p);
-        }
-    }
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn mask_bwrap_path(args: &mut Vec<String>, p: &Path) {
     if p.is_dir() {
         args.extend(["--tmpfs".to_string(), p.to_string_lossy().into_owned()]);
@@ -193,24 +155,4 @@ fn mask_bwrap_path(args: &mut Vec<String>, p: &Path) {
             p.to_string_lossy().into_owned(),
         ]);
     }
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn is_workspace_secret_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    let lower = name.to_ascii_lowercase();
-    if lower == ".env" || lower.starts_with(".env.") {
-        return !matches!(
-            lower.as_str(),
-            ".env.example" | ".env.sample" | ".env.template"
-        );
-    }
-    matches!(
-        lower.as_str(),
-        "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "credentials.json" | ".npmrc" | ".pypirc"
-    ) || lower.ends_with(".key")
-        || lower.ends_with(".p12")
-        || lower.ends_with(".pfx")
 }

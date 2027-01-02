@@ -1,6 +1,6 @@
 [package]
 name = "agent-gate"
-version = "2.1.2"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -32,6 +32,20 @@ tree-sitter = { version = "0.27", optional = true }
 tree-sitter-bash = { version = "0.25", optional = true }
 # rustls-based TLS: no OpenSSL/CGO, cross-compiles cleanly.
 ureq = { version = "2", features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
 
 [profile.release]
 opt-level = "z"

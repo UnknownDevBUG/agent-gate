@@ -18,7 +18,8 @@ Every release keeps the same core constraints:
 
 | Release | Highlights |
 | --- | --- |
-| `v2.1.2` (current) | macOS foreground approval popup (`activate` + Ping alert), PATH Shield self-hook exemption, `doctor` PATH binary-shadow check, `version-check.py` UC/README config guards, and synced `README.md` / Use Case docs. |
+| `v2.2.0` (current) | Windows Native Kernel Sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)): transient AppContainer profiles (Low-Box SID), `PROTECTED_DACL_SECURITY_INFORMATION` sealed DACLs for workspace `.env`/keys and policy/hook files with verbatim RAII restoration, Job Objects (`KILL_ON_JOB_CLOSE`, no breakaway, UI restrictions), zero-capability `--no-net` network blocking, and real `windows-latest` CI isolation tests. |
+| `v2.1.2` | macOS foreground approval popup (`activate` + Ping alert), PATH Shield self-hook exemption, `doctor` PATH binary-shadow check, `version-check.py` UC/README config guards, and synced `README.md` / Use Case docs. |
 | `v2.1.1` | Linux `clippy -D warnings` patch on top of `v2.1.0` (`#[cfg(any(target_os = "macos", test))]` on `parse_dialog_choice`), keeping all 4-OS CI & release builds green. |
 | `v2.1.0` | Safe Autonomy & Zero-Friction Approval: 4-tier Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), SHA-256 `agent-gate undo` workspace snapshots & rollback ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), live in-TUI approval queue (`y`/`t`/`n`, SSH-compatible), native desktop dialog + 15m temporary leases, panic-safe one-step human auto-relock, and one-command `agent-gate setup --all`. |
 | `v2.0.1` | Universal PATH Shield (`agent-gate shield`, behavioral `auto`/`non-tty`/`all`, `python`/`node`/`osascript` shims), native Antigravity & Codex hooks, interactive TUI `[4] Report` tab, Structural Discovery scanner (`src/scan/`), `sha2`/`httparse`/`catalog` consolidation, read-only git polling circuit-breaker precision, high-precision prompt-injection/Unicode rules, Unix `SIGPIPE` handling, and CI anti-AI-slop & function-length guards. |
@@ -32,12 +33,6 @@ Every release keeps the same core constraints:
 ---
 
 ## Planned releases
-
-### [v2.2.0](https://github.com/UnknownDevBUG/agent-gate/milestones): Windows Native Kernel Sandbox
-
-| Issue | Priority | Scope | OWASP Agentic |
-| --- | --- | --- | --- |
-| [#29](https://github.com/UnknownDevBUG/agent-gate/issues/29) | P2 | Windows native kernel sandbox via AppContainer and Job Objects | `ASI03`, `ASI05` |
 
 ### [v3.0.0](https://github.com/UnknownDevBUG/agent-gate/milestone/7): Team Governance and Multi-Agent Trust
 

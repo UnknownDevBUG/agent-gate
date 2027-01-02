@@ -3,9 +3,15 @@
 //! Enforces a real OS boundary even if an agent bypasses hooks or runs `python3 -c` / `/bin/sh`:
 //! - macOS: uses built-in `/usr/bin/sandbox-exec` (Seatbelt) - zero Docker, zero sudo.
 //! - Linux: uses `bwrap` (Bubblewrap) when available.
+//! - Windows: uses native AppContainer + Job Objects (zero Docker, zero admin).
 
 mod linux;
 mod macos;
+mod windows;
+#[cfg(target_os = "windows")]
+mod windows_acl;
+#[cfg(target_os = "windows")]
+mod windows_win32;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +21,6 @@ use anyhow::{bail, Context, Result};
 
 use crate::audit;
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(super) const DENIED_HOME_REL_PATHS: [&str; 8] = [
     ".ssh",
     ".aws",
@@ -29,7 +34,6 @@ pub(super) const DENIED_HOME_REL_PATHS: [&str; 8] = [
 
 /// Agent runtime session directories allowed for write inside the sandbox so interactive
 /// agents (`claude`, `codex`, `gemini`) can persist transcripts/state without opening hooks.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(super) const AGENT_STATE_REL_DIRS: [&str; 8] = [
     ".claude/projects",
     ".claude/todos",
@@ -42,7 +46,7 @@ pub(super) const AGENT_STATE_REL_DIRS: [&str; 8] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub enum NetworkMode {
     Unrestricted,
     NoNet,
@@ -85,11 +89,74 @@ pub fn run(policy_path: &Path, opts: &SandboxOptions, command: &[String]) -> Res
         linux::run(&cwd, &home, &policy_abs, opts, command)
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::run(&cwd, &home, &policy_abs, opts, command)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (cwd, home, policy_abs, opts);
-        bail!("OS sandbox is currently supported on macOS (sandbox-exec) and Linux (bwrap)")
+        bail!(
+            "OS sandbox is supported on macOS (sandbox-exec), Linux (bwrap), and Windows (AppContainer + Job Objects)"
+        )
     }
+}
+
+/// Recursively discover secret files inside the workspace (shared by Linux bwrap & Windows AppContainer).
+pub(super) fn collect_workspace_secret_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    const MAX_DEPTH: usize = 8;
+    const MAX_SECRET_FILES: usize = 256;
+    use crate::catalog::SKIP_DIRS;
+    if depth > MAX_DEPTH || out.len() >= MAX_SECRET_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut sorted: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    sorted.sort();
+    for p in sorted {
+        if out.len() >= MAX_SECRET_FILES {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            if is_workspace_secret_file(&p) {
+                out.push(p);
+            }
+            continue;
+        }
+        if meta.is_dir() {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !SKIP_DIRS.contains(&name) {
+                collect_workspace_secret_files(&p, depth + 1, out);
+            }
+        } else if meta.is_file() && is_workspace_secret_file(&p) {
+            out.push(p);
+        }
+    }
+}
+
+pub(super) fn is_workspace_secret_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    if lower == ".env" || lower.starts_with(".env.") {
+        return !matches!(
+            lower.as_str(),
+            ".env.example" | ".env.sample" | ".env.template"
+        );
+    }
+    matches!(
+        lower.as_str(),
+        "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "credentials.json" | ".npmrc" | ".pypirc"
+    ) || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
 }
 
 #[cfg(test)]
@@ -184,6 +251,77 @@ mod tests {
         assert!(args.contains(&nested_env.to_string_lossy().into_owned()));
         assert!(args.contains(&nested_key.to_string_lossy().into_owned()));
         assert!(!args.contains(&env_example.to_string_lossy().into_owned()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_plan_confines_writes_and_denies_secrets() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-gate-win-plan-{}-{}",
+            audit::now_unix(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let pol = dir.join("agent-gate.yaml");
+        fs::write(&pol, "mode: enforce\n").unwrap();
+        let env_live = dir.join(".env");
+        let env_example = dir.join(".env.example");
+        let key_file = dir.join("tls.key");
+        fs::write(&env_live, "SECRET=live\n").unwrap();
+        fs::write(&env_example, "SECRET=placeholder\n").unwrap();
+        fs::write(&key_file, "PRIVATE\n").unwrap();
+
+        let plan = windows::build_plan(
+            &dir,
+            &dir,
+            &pol,
+            NetworkMode::NoNet,
+            &[],
+            &[],
+            &[dir.join("extra-secret")],
+            &["cmd.exe".into(), "/C".into(), "echo hello world".into()],
+        );
+        let rendered = plan.format_dry_run();
+        assert!(rendered.contains("AppContainer + Job Objects"));
+        assert!(rendered.contains("KILL_ON_JOB_CLOSE"));
+        assert!(rendered.contains("network: blocked (0 AppContainer network capabilities)"));
+        assert!(plan.deny_read_paths.iter().any(|p| p.ends_with(".env")));
+        assert!(plan.deny_read_paths.iter().any(|p| p.ends_with("tls.key")));
+        assert!(plan.deny_read_paths.iter().any(|p| p.ends_with(".ssh")));
+        assert!(!plan
+            .deny_read_paths
+            .iter()
+            .any(|p| p.ends_with(".env.example")));
+        assert!(plan
+            .deny_write_paths
+            .iter()
+            .any(|p| p.ends_with("agent-gate.yaml")));
+        assert_eq!(
+            windows::quote_windows_cmdline(&[
+                "cmd.exe".into(),
+                "/C".into(),
+                "echo \"hi\" there".into()
+            ]),
+            "cmd.exe /C \"echo \\\"hi\\\" there\""
+        );
+        assert_eq!(
+            windows::strip_verbatim_prefix(Path::new(r"\\?\C:\Users\dev\repo")),
+            PathBuf::from(r"C:\Users\dev\repo")
+        );
+
+        let env_block = windows::build_unicode_env_block(
+            vec![
+                ("Path".into(), "C:\\Windows".into()),
+                ("temp".into(), "old".into()),
+            ],
+            &[("TEMP", "new".into()), ("AGENT_GATE_SANDBOX", "1".into())],
+        );
+        let decoded = String::from_utf16_lossy(&env_block);
+        assert!(decoded.contains("AGENT_GATE_SANDBOX=1\0"));
+        assert!(decoded.contains("TEMP=new\0"));
+        assert!(!decoded.contains("temp=old\0"));
+        assert!(decoded.ends_with("\0\0"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

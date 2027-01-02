@@ -57,14 +57,14 @@ Download the binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.c
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify agent-gate-v2.1.2-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
+gh attestation verify agent-gate-v2.2.0-aarch64-apple-darwin -R UnknownDevBUG/agent-gate
 
-install -m 0755 agent-gate-v2.1.2-aarch64-apple-darwin ~/.local/bin/agent-gate
+install -m 0755 agent-gate-v2.2.0-aarch64-apple-darwin ~/.local/bin/agent-gate
 agent-gate --version
 ```
 
 > [!NOTE]
-> On Windows (`x86_64-pc-windows-msvc`), hooks, policy evaluation, AST expansion, MCP proxy, proxy DLP, audit verification, and TUI work natively. OS kernel sandboxing (`agent-gate sandbox`) is unsupported on Windows and fails closed with an explicit error.
+> On Windows (`x86_64-pc-windows-msvc`), hooks, policy evaluation, AST expansion, MCP proxy, proxy DLP, audit verification, TUI, and OS kernel sandboxing (`agent-gate sandbox` via native AppContainer + Job Objects) work natively without administrator privileges or Docker.
 
 ### Build from source (Rust 1.89+)
 
@@ -199,7 +199,7 @@ When `agent-gate.lock` is present, `mcp-proxy` checks live `tools/list` response
 
 ### Category C: Isolate untrusted runs at the OS kernel
 
-Hooks and shell wrappers cannot stop a process that invokes `/bin/sh` or `python3` directly. Use `agent-gate sandbox` to enforce kernel boundaries on macOS (`sandbox-exec`) and Linux (`bwrap`):
+Hooks and shell wrappers cannot stop a process that invokes `/bin/sh` or `python3` directly. Use `agent-gate sandbox` to enforce kernel boundaries on macOS (`sandbox-exec`), Linux (`bwrap`), and Windows (AppContainer + Job Objects):
 
 ```sh
 # Deny reads to ~/.ssh, ~/.aws, workspace .env/private keys, and bound writes to $PWD
@@ -225,7 +225,7 @@ $ agent-gate sandbox --allow-host api.anthropic.com -- curl -sI https://evil.exa
 HTTP/1.1 403 Forbidden
 ```
 
-With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux, `bwrap --unshare-net` isolates loopback, so `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
+With `--allow-host` on macOS, Seatbelt denies all direct outbound TCP, UDP, and DNS connections and permits only the ephemeral `127.0.0.1:<port>` bridge. Unlisted domains, direct IP literals, and DNS-rebinding answers pointing to private or link-local metadata IPs (`169.254.169.254`, RFC1918, loopback) are rejected fail-closed with `HTTP 403` and logged under rule `sandbox-egress`. On Linux (`bwrap --unshare-net`) and Windows (AppContainer loopback exemptions require administrator privileges), `--allow-host` fails closed with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
 
 ![How OS sandbox egress and Secret Broker keep live API keys out of the agent](./assets/explainers/broker-egress.jpg)
 
@@ -244,7 +244,7 @@ agent-gate tui --tab report   # open directly on [4] Report to preview OWASP imp
 
 #### Guard tab (`[1] Guard`)
 
-![Annotated Live Monitor Guard tab](assets/v2.1/tui-monitor-annotated.png)
+![Annotated Live Monitor Guard tab](assets/v2.2/tui-monitor-annotated.png)
 
 1. **Mode, shields, and live counters:** Shows active mode (`ENFORCE` or `OBSERVE`), AST status, `self_protect`, block/ask/allow ratios, process RSS, and rule count.
 2. **Per-agent telemetry and hook shields:** Lists active agents and models alongside hooked status for Claude Code, Cursor, Gemini CLI, Windsurf, and MCP Proxy.
@@ -253,7 +253,7 @@ agent-gate tui --tab report   # open directly on [4] Report to preview OWASP imp
 
 #### Tokens and background traffic tab (`[2] Tokens & Traffic`)
 
-![Annotated Live Monitor Tokens and Traffic tab](assets/v2.1/tui-tokens-annotated.png)
+![Annotated Live Monitor Tokens and Traffic tab](assets/v2.2/tui-tokens-annotated.png)
 
 1. **Rolling token summary and idle burn alert:** Tracks `1h`, `24h`, and `7d` token totals and highlights background calls (`[BG]`) made while no user activity occurred.
 2. **Usage by agent or app:** Groups call counts, total tokens, and background call counts across CLI agents and local models.

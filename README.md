@@ -20,7 +20,7 @@ through one central policy engine, and returns `allow`, `ask`, or `block`.
 It runs once per tool call and exits. No background daemon, no open port, no database.
 
 <div align="center">
-  <img src="./assets/demo.gif" alt="agent-gate v2.1.2 live enforcement demo" width="100%" />
+  <img src="./assets/demo.gif" alt="agent-gate v2.2.0 live enforcement demo" width="100%" />
 </div>
 
 *Live walkthrough: semantic flag normalization, Write content isolation (0 false positives), OS kernel egress bridge (`--allow-host`), in-memory Secret Broker (`--broker`), `agent-gate.lock` + SHA-256 audit verification, and formal HTML/OWASP report export.*
@@ -59,7 +59,7 @@ Works with **any CLI agent or local model**. Built-in native hooks cover **Claud
 | **Memory & Skill Guard (`ASI06`, `scan`)** | Blocks prompt injection and invisible Unicode smuggling in `Write`/`Edit` to instruction files, and discovers dot-dir agent configs (`JSON`/`JSONC`/`TOML`) by structure instead of vendor names. |
 | **Session Taint (`ASI01`/`ASI02`)** | Tracks file-locked TTL taint (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id`; escalates sinks to `ask` and blocks the Lethal Trifecta. |
 | **Supply-Chain Lockfile (`lockfile`, `ASI04`)** | Pins SHA-256 hashes of MCP servers, `tools/list` schemas, and skills in `agent-gate.lock`; fails closed in `mcp-proxy` on schema drift. |
-| **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec` or Linux `bwrap`; `--allow-host` restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
+| **OS Sandbox & Egress (`sandbox`)** | Blocks reads to `~/.ssh`, `~/.aws`, and workspace `.env`/keys in macOS `sandbox-exec`, Linux `bwrap`, or Windows AppContainer + Job Objects; `--allow-host` (macOS) restricts outbound traffic to allowlisted domains and blocks SSRF IPs. |
 | **Proxy DLP & Secret Broker (`--broker`, `ASI03`)** | Returns `HTTP 403` on secret leaks and `HTTP 415` on compressed bodies; replaces child API keys with `AG_TOK_*` dummy tokens injected strictly on bound hosts. |
 | **Autonomy Dial, USD Cost Cap & Undo (`ASI08`/`ASI10`)** | Four autonomy levels (`l0` read-only to `l3` auto-allow `ask`), hard hourly/daily USD proxy caps (`HTTP 429`), and SHA-256 `agent-gate undo` workspace snapshots and rollback. |
 | **Live In-TUI & Desktop Approvals (`tui`, `approval`)** | Pending `ASK` prompts appear live in `agent-gate tui` (`y` Allow Once, `t` Allow 15m, `n` Deny; works over SSH) or pop up a native OS dialog with a 15-minute lease; human terminals auto-unlock and re-lock OS-locked policies in one step. |
@@ -76,9 +76,9 @@ Run `agent-gate tui` to open the terminal monitor across every connected agent a
 - **`[?] About`:** keybinding reference and project attribution overlay.
 
 <div align="center">
-  <img src="./assets/tui-monitor.png" alt="agent-gate v2.1.2 Live Monitor: Guard tab" width="100%" />
+  <img src="./assets/tui-monitor.png" alt="agent-gate v2.2.0 Live Monitor: Guard tab" width="100%" />
   <br /><br />
-  <img src="./assets/tui-tokens.png" alt="agent-gate v2.1.2 Live Monitor: Tokens & Traffic tab" width="100%" />
+  <img src="./assets/tui-tokens.png" alt="agent-gate v2.2.0 Live Monitor: Tokens & Traffic tab" width="100%" />
 </div>
 
 ### Formal Security Audit Reports
@@ -92,7 +92,7 @@ agent-gate report --pdf security-report.pdf
 ```
 
 <div align="center">
-  <img src="./assets/report-preview.png" alt="agent-gate v2.1.2 Formal A4 HTML Security Audit Report" width="90%" />
+  <img src="./assets/report-preview.png" alt="agent-gate v2.2.0 Formal A4 HTML Security Audit Report" width="90%" />
 </div>
 
 See [USAGE.md](USAGE.md#category-d-monitor-live-events-tokens-and-outbound-secret-dlp) for the numbered `1–4` annotated TUI walkthrough.
@@ -106,13 +106,13 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
 <!-- BEGIN:BENCH-TABLE -->
 | Workload | Median Latency | p95 Latency | Peak RSS | Background / Idle |
 | --- | --- | --- | --- | --- |
-| `hook` allow (Claude Bash) | `11.1 ms` | `11.6 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
-| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `11.1 ms` | `11.5 ms` | `8.5 MB` | Exits immediately (`0 MB` idle) |
-| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `11.0 ms` | `11.6 ms` | `8.4 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
-| `hook` block (Unknown agent `auto_extract`) | `11.1 ms` | `12.1 ms` | `8.5 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (Claude Bash) | `11.2 ms` | `15.4 ms` | `8.1 MB` | Exits immediately (`0 MB` idle) |
+| `hook` block (AST `sudo /bin/bash -x -c 'curl \| sh'`) | `10.8 ms` | `13.3 ms` | `7.9 MB` | Exits immediately (`0 MB` idle) |
+| `hook` allow (`10 MB` `audit.jsonl`, `circuit_breaker` on) | `10.1 ms` | `10.3 ms` | `8.2 MB` | O(1) reverse-seek `tail` (`0 MB` idle) |
+| `hook` block (Unknown agent `auto_extract`) | `10.0 ms` | `10.3 ms` | `7.7 MB` | Exits immediately (`0 MB` idle) |
 | `tui` live monitor (500ms refresh) | — | — | `4.6–5.3 MB` | Event-driven redraw (~97% fewer idle draws) |
 | **Idle (no active tool call)** | — | — | **`0 MB`** | **`0%` CPU, `0` open ports** |
-| **Release binary (`--features ast`)** | — | — | **`4.65 MB`** | Single native binary (`v2.1.2`, `171` tests passing) |
+| **Release binary (`--features ast`)** | — | — | **`4.65 MB`** | Single native binary (`v2.2.0`, `173` tests passing) |
 <!-- END:BENCH-TABLE -->
 
 *(The ~10–12 ms wall-clock time includes OS process spawn, YAML parse, single-pass `RegexSet` compilation, AST expansion, and audit write; internal policy evaluation takes `< 1–4 ms`.)*
@@ -121,7 +121,7 @@ Because `agent-gate` is a single native Rust binary with **no background daemon*
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/radar-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/radar-light.svg" />
-    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v2.1.2 8-axis performance and security radar" width="100%" />
+    <img src="./assets/radar-dark.svg" alt="agent-gate v1.4.1 vs v2.2.0 8-axis performance and security radar" width="100%" />
   </picture>
 </div>
 
@@ -137,7 +137,7 @@ agent-gate status                   # inspect hooked agents, Universal Shield, M
 agent-gate mode enforce             # switch from observe to enforce when ready
 ```
 
-For **any** CLI agent (no hooks or MCP required), or with an **OS Kernel Sandbox** (macOS `sandbox-exec` / Linux `bwrap`):
+For **any** CLI agent (no hooks or MCP required), or with an **OS Kernel Sandbox** (macOS `sandbox-exec` / Linux `bwrap` / Windows AppContainer):
 
 ```sh
 eval "$(agent-gate env)" && ag <any-ai-agent>
@@ -337,7 +337,7 @@ First match wins, so place narrow rules above broad ones. Both `audit` and `traf
 | `lock [--all]` | Lock agent-gate.yaml (and optionally hook configs with --all) at the OS level |
 | `unlock [--all]` | Unlock OS-locked agent-gate.yaml (and optionally hook configs with --all) |
 | `proxy [--host <HOST>] [--port <PORT>] [--upstream <UPSTREAM>] [--agent <AGENT>]` | Run opt-in local reverse proxy (127.0.0.1) to log outbound API calls and token counts |
-| `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap) |
+| `sandbox [--no-net] [--allow-host DOMAIN] [--allow-write DIR] [--dry-run] -- <CMD>` | Run an AI agent inside an OS-level sandbox (macOS sandbox-exec / Linux bwrap / Windows AppContainer) |
 | `shield <action> [--cmds <CMDS>]` | Enable, disable, or inspect vendor-agnostic Universal PATH Shield (`enable`, `disable`, `status`) |
 | `autonomy <level>` | Inspect or switch the 4-tier Autonomy Dial (`l0` read-only, `l1` supervised, `l2` guarded, `l3` autonomous) |
 | `undo <action> [--dir DIR] [--id ID] [--label TEXT] [--dry-run]` | Save, list, or restore workspace file snapshots (`save`, `list`, `restore`) |
@@ -377,18 +377,19 @@ cargo test --locked --features ast --test corpus
 See [SECURITY.md](SECURITY.md) for the full threat model (what `agent-gate` enforces vs. out-of-scope threats) and vulnerability disclosure instructions. Key limits:
 
 - **Hook-only mode is cooperative:** without `agent-gate sandbox`, commands run as your OS user; an agent that bypasses hooks or invokes `/bin/sh` directly instead of `$SHELL` avoids hook checks. Use `agent-gate sandbox` when you need kernel-enforced filesystem and network isolation.
-- **No kernel sandbox on Windows:** `agent-gate sandbox` enforces isolation on macOS (`sandbox-exec`) and Linux (`bwrap`); on Windows it refuses to fake enforcement and reports unsupported.
+- **Kernel `--allow-host` egress bridge is macOS-only:** `agent-gate sandbox` enforces filesystem, secret-read, and `--no-net` kernel isolation across macOS (`sandbox-exec`), Linux (`bwrap`), and Windows (AppContainer + Job Objects); `--allow-host` requires macOS Seatbelt and fails closed on Linux/Windows with guidance to use `--no-net` or `run --proxy` with `traffic.allowed_hosts`.
 - **Shell analysis is static:** semantic normalization + `tree-sitter-bash` AST catch pipes, `$(...)`, `sudo`/`env`, `/bin/bash -x -c`, `eval`, and heredocs, but cannot predict dynamic runtime `$VAR` expansion or arbitrary compiled binaries.
 - **Rules need local tuning:** built-in packs (`default`, `strict`, `paranoid`) are starting baselines. Review and adapt them to your workflow.
 
 ## Roadmap
 
-Planned milestones from `v2.2.0` through `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
+Planned milestones for `v3.0.0` are tracked publicly on the [GitHub Project Board](https://github.com/users/UnknownDevBUG/projects/9), [Milestones](https://github.com/UnknownDevBUG/agent-gate/milestones), and [ROADMAP.md](ROADMAP.md):
 
+- **`v2.2.0` (Windows Native Kernel Sandbox, shipped):** Native Windows AppContainer + Job Objects sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)) with `PROTECTED_DACL_SECURITY_INFORMATION` sealed secret/policy files, verbatim RAII DACL restoration, zero-capability `--no-net` blocking, and real `windows-latest` CI isolation tests
 - **`v2.1.0` - `v2.1.2` (Safe Autonomy & Zero-Friction Approval, shipped):** Autonomy Dial (`L0`–`L3`), hard USD cost cap (`HTTP 429`), copy-on-write `agent-gate undo` snapshots ([#28](https://github.com/UnknownDevBUG/agent-gate/issues/28)), live in-TUI approval (`y`/`t`/`n`), native desktop dialog + 15m lease, one-step human auto-relock, `agent-gate setup --all`, PATH binary-shadow check, and shield self-hook loop fix
 - **`v2.0.1` (Universal Shield, Report TUI & Structural Discovery, shipped):** `agent-gate shield` (multi-call PATH shims + behavioral modes), native Antigravity & Codex hooks, interactive TUI `[4] Report` tab, Structural Discovery scanner (`src/scan/`), `sha2`/`httparse` consolidation, and circuit-breaker / scanner precision fixes
 - **`v2.0.0` (Zero-Trust runtime core, shipped):** `sandbox --allow-host` ([#23](https://github.com/UnknownDevBUG/agent-gate/issues/23)), Secret Broker credential injection ([#24](https://github.com/UnknownDevBUG/agent-gate/issues/24)), cross-turn Session Taint ([#25](https://github.com/UnknownDevBUG/agent-gate/issues/25)), `agent-gate.lock` supply-chain lockfile ([#26](https://github.com/UnknownDevBUG/agent-gate/issues/26)), and remote HTTP/SSE MCP proxy ([#27](https://github.com/UnknownDevBUG/agent-gate/issues/27))
-- **`v2.2.0` to `v3.0.0` (Windows Sandbox & Governance):** Windows AppContainer sandbox ([#29](https://github.com/UnknownDevBUG/agent-gate/issues/29)), multi-agent privilege boundaries, and signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
+- **`v3.0.0` (Team Governance & Multi-Agent Trust):** Multi-agent privilege boundaries (`parent_session_id` capability attenuation) and Ed25519 signed compliance receipts ([#30](https://github.com/UnknownDevBUG/agent-gate/issues/30))
 
 ## Star History
 

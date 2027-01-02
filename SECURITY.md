@@ -55,8 +55,7 @@ documented architectural limits rather than vulnerabilities:
 - Full deletion and regeneration of `audit.jsonl` from `genesis` by a process with host filesystem
   write access (local hash-chain verification proves tampering, deletion, reordering, and head
   truncation of an existing log, not external immutability)
-- OS kernel sandboxing on Windows (`agent-gate sandbox` enforces macOS `sandbox-exec` and Linux
-  `bwrap`, and fails closed with an explicit unsupported error on Windows)
+- Kernel single-port `--allow-host` egress bridging on Linux and Windows (`--allow-host` requires macOS Seatbelt; on Linux `bwrap --unshare-net` isolates loopback, and on Windows AppContainer loopback exemptions require administrator privileges, so both fail closed and direct users to `--no-net` or `run --proxy` with `traffic.allowed_hosts`)
 
 ## Public threat model
 
@@ -67,7 +66,7 @@ documented architectural limits rather than vulnerabilities:
   (`scan-installed`), and shell scripts executed by agents.
 - **Trusted:** The user's policy file (`agent-gate.yaml`, optionally OS-locked via
   `agent-gate lock`), environment secrets (`TELEGRAM_BOT_TOKEN`, `AGENT_GATE_WEBHOOK_URL`), and
-  the host OS kernel enforcing `sandbox-exec` / `bwrap`.
+  the host OS kernel enforcing `sandbox-exec` / `bwrap` / Windows AppContainer + Job Objects.
 
 ### What `agent-gate` protects against
 
@@ -81,7 +80,7 @@ documented architectural limits rather than vulnerabilities:
 | **Formal Security Audit Reports (`report`)** | Redacts every rendered command/field via `audit::redact`, escapes all dynamic HTML values against XSS, enforces `Content-Security-Policy: script-src 'none'` with zero external CDN requests, and embeds the SHA-256 audit chain root. |
 | **Cross-Turn Session Taint (`taint`)** | Multi-turn Lethal Trifecta chains (`ASI01`/`ASI02`): tracks file-locked TTL tags (`UNTRUSTED_INPUT`, `SENSITIVE_READ`) per `session_id` and escalates subsequent outbound/exec sinks (`ask` on single taint, `block` when both tags combine) while leaving isolated benign commands untouched. |
 | **MCP Stdio & Remote HTTP/SSE Proxy + Supply-Chain Lockfile (`mcp-proxy`, `mcp-http-proxy`, `lockfile`)** | Malicious `tools/call` requests, JSON-RPC 2.0 batch smuggling (both client→server and server→client), malformed/oversized frames, `tools/list` prompt-injection, mid-session rug pulls, Streamable-HTTP/SSE output prompt injection, and silent MCP schema or skill mutations (`agent-gate.lock`, `ASI04`: runtime `tools/list` drift fails closed in `enforce` mode). |
-| **OS Kernel Sandbox (`sandbox`)** | Direct filesystem reads of `~/.ssh`, `~/.aws`, workspace `.env`/private keys (even from `python3`/`cargo test`), writes outside the workspace, offline isolation (`--no-net`), and domain-filtered kernel egress (`--allow-host` on macOS: blocks direct TCP/DNS, unlisted domains, and SSRF/DNS-rebinding to private or metadata IPs). |
+| **OS Kernel Sandbox (`sandbox`)** | Direct filesystem reads of `~/.ssh`, `~/.aws`, workspace `.env`/private keys (even from `python3`/`cargo test`), writes outside the workspace, policy tampering, runaway child trees (Windows Job Objects `KILL_ON_JOB_CLOSE` + UI restrictions), offline isolation (`--no-net` across macOS `sandbox-exec`, Linux `bwrap`, and Windows AppContainer), and domain-filtered kernel egress (`--allow-host` on macOS: blocks direct TCP/DNS, unlisted domains, and SSRF/DNS-rebinding to private or metadata IPs). |
 | **Local Reverse Proxy & Secret Broker (`proxy`, `run --broker`)** | Outbound API secret exfiltration (HTTP `403` DLP + HTTP `415` on compressed bodies), unauthorized upstream hosts (`allowed_hosts`), silent background token burn, and child-process credential theft (`--broker`, `ASI03`: child sees only `AG_TOK_*` dummy tokens; real keys live in memory only and inject strictly on bound hosts). |
 | **Tamper-Evident Audit (`audit.jsonl`)** | Concurrent write corruption (OS kernel locking), mid-file tampering, line deletion/reordering, and head truncation (`audit-verify`), plus optional `audit.fail_closed: true` to block execution if logging fails. |
 | **Pre-Trust & Post-Tool Scanners** | Repository Settings-as-Code traps (`scan-repo`, CVE-2025-59536 class), poisoned skills (`scan-installed`), and indirect prompt injection / invisible Unicode smuggling in `PostToolUse` outputs. |

@@ -71,6 +71,9 @@ cargo test --features ast
 | `src/sandbox/mod.rs` | OS-level kernel sandbox orchestration (`sandbox --no-net` / `--allow-host`) |
 | `src/sandbox/macos.rs` | macOS Seatbelt (`sandbox-exec`) profile builder and single-port egress restriction |
 | `src/sandbox/linux.rs` | Linux `bubblewrap` (`bwrap`) sandbox argument builder and fail-closed guards |
+| `src/sandbox/windows.rs` | Windows AppContainer + Job Objects sandbox planner, dry-run formatter, command quoting, and UTF-16 env builder |
+| `src/sandbox/windows_acl.rs` | Windows (`cfg(windows)`) transient AppContainer profile lifecycle and RAII NTFS DACL guard |
+| `src/sandbox/windows_win32.rs` | Windows (`cfg(windows)`) Win32 AppContainer process launch, network capability SIDs, and Job Object guard |
 | `src/egress.rs` | ephemeral loopback HTTP `CONNECT` / HTTP egress bridge with SSRF and DNS-rebinding guards |
 | `src/http_wire.rs` | shared `httparse`-backed HTTP/1.1 wire reader (bounded headers/body + chunked decoding) for `proxy` and `mcp-http-proxy` |
 | `src/impact.rs` | OWASP Agentic Top 10 (`ASI01`–`ASI10`) classification, blast-radius impact, and Posture Grade (`A`–`F`) |
